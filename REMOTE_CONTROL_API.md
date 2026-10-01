@@ -263,9 +263,9 @@ the worker back to `running`.
 ## 6. Environment mode (phone starts sessions on your machine)
 
 What `claude remote-control` does. Your machine is listed as an environment;
-sessions started on it from the phone become work items. Register → empty poll →
-deregister ✅ verified live (`tests/test_live.py`). Picking up a session started from the
-phone is implemented from the code but not yet verified live.
+sessions started on it from the phone become work items. ✅ Verified live: register →
+empty poll → deregister (`tests/test_live.py`), and a session started from the phone on
+the environment, picked up and answered (`ccremote env`, 2026-10-01).
 
 ```
 POST /v1/environments/bridge          (OAuth; + beta environments-2025-11-01)
