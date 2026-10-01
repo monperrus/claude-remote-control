@@ -322,7 +322,7 @@ Poll cadence defaults: 2 s idle / partial capacity, 10 min at capacity;
 The `ccremote` package in this repo implements this document, one module per section:
 `_api.py` (§2–§6, one function per endpoint), `_sse.py` (§4 framing),
 `_messages.py` (§3/§5 payloads), `_worker.py` (§2.3–§5 loops), `_session.py`
-(env-less), `_environment.py` (§6). `tests/fake_server.py` is the server side of this
+(env-less), `_environment.py` (§6). `ccremote/testing.py` is the server side of this
 contract as code: the test suite is the executable spec.
 
 ```

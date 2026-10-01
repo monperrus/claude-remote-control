@@ -12,8 +12,9 @@ def new_uuid() -> str:
     return str(uuid.uuid4())
 
 
-def assistant_text(text: str, session_id: str, model: str = "ccremote") -> Json:
-    """An assistant turn with one text block."""
+def assistant(session_id: str, content: list[Json], model: str = "ccremote",
+              stop_reason: str = "end_turn") -> Json:
+    """An assistant turn with arbitrary content blocks."""
     return {
         "type": "assistant",
         "uuid": new_uuid(),
@@ -24,11 +25,40 @@ def assistant_text(text: str, session_id: str, model: str = "ccremote") -> Json:
             "type": "message",
             "role": "assistant",
             "model": model,
-            "content": [{"type": "text", "text": text}],
-            "stop_reason": "end_turn",
+            "content": content,
+            "stop_reason": stop_reason,
             "stop_sequence": None,
             "usage": {"input_tokens": 0, "output_tokens": 0},
         },
+    }
+
+
+def assistant_text(text: str, session_id: str, model: str = "ccremote") -> Json:
+    """An assistant turn with one text block."""
+    return assistant(session_id, [{"type": "text", "text": text}], model)
+
+
+def new_tool_use_id() -> str:
+    return "toolu_" + uuid.uuid4().hex[:24]
+
+
+def tool_use(tool_use_id: str, name: str, tool_input: Json, session_id: str,
+             model: str = "ccremote") -> Json:
+    """An assistant message calling a tool (what CC posts before running it)."""
+    return assistant(session_id, [{"type": "tool_use", "id": tool_use_id, "name": name,
+                                   "input": tool_input}], model, stop_reason="tool_use")
+
+
+def tool_result(tool_use_id: str, content: str, session_id: str, is_error: bool = False) -> Json:
+    """The `user` echo of a tool's output, paired with its `tool_use` by id."""
+    return {
+        "type": "user",
+        "uuid": new_uuid(),
+        "session_id": session_id,
+        "parent_tool_use_id": None,
+        "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": tool_use_id, "content": content,
+             "is_error": is_error}]},
     }
 
 

@@ -3,6 +3,9 @@
 Behaviour mirrored from the live API (2026-10-01): epochs bump on /bridge,
 stale epochs get 409, archive needs the trusted-device token, SSE frames are
 `event:` / `id:` / `data:` with string sequence numbers.
+
+Public so that code built on ccremote can test against it:
+`FakeServer().client()` is an `httpx.Client` to pass wherever ccremote takes one.
 """
 
 from __future__ import annotations
@@ -62,7 +65,7 @@ class FakeServer:
                    source: str = "client") -> str:
         with self.lock:
             s = self.sessions[sid]
-            eid = payload.setdefault("uuid", str(uuid.uuid4()))
+            eid: str = payload.setdefault("uuid", str(uuid.uuid4()))
             seq = len(s.inbound) + len(s.outbound) + 1
             s.inbound.append({"event_id": eid, "sequence_num": str(seq),
                               "event_type": event_type or payload["type"], "source": source,

@@ -62,6 +62,8 @@ class Worker:
         handler: Handler | None = None,
         on_control: ControlHandler | None = None,
         cwd: str = "",
+        model: str = "ccremote",
+        tools: list[str] | None = None,
         refresh_margin_s: float = 300.0,
         reconnect_delay_s: float = 1.0,
     ) -> None:
@@ -73,6 +75,8 @@ class Worker:
         self.handler = handler
         self.on_control = on_control
         self.cwd = cwd
+        self.model = model
+        self.tools = tools
         self.refresh_margin_s = refresh_margin_s
         self.reconnect_delay_s = reconnect_delay_s
         self.last_seq = 0
@@ -85,6 +89,7 @@ class Worker:
         self._seen: set[str] = set()
         self._inbox: queue.Queue[Json | None] = queue.Queue()
         self._pending: dict[str, tuple[threading.Event, list[Json]]] = {}
+        self._question: tuple[threading.Event, list[str]] | None = None
         self._threads: list[threading.Thread] = []
 
     # --- wire helpers -------------------------------------------------------
@@ -145,18 +150,50 @@ class Worker:
 
     def say(self, text: str) -> None:
         """Post an assistant message followed by an end-of-turn result."""
-        self.send(_messages.assistant_text(text, self.session_id),
+        self.send(_messages.assistant_text(text, self.session_id, self.model),
                   _messages.result(self.session_id, text))
+
+    def post_text(self, text: str) -> None:
+        """Post an assistant message mid-turn (no end-of-turn result)."""
+        self.send(_messages.assistant_text(text, self.session_id, self.model))
+
+    def post_tool_use(self, name: str, tool_input: Json, tool_use_id: str | None = None) -> str:
+        """Show a tool call on the phone; returns its id for `post_tool_result`."""
+        tuid = tool_use_id or _messages.new_tool_use_id()
+        self.send(_messages.tool_use(tuid, name, tool_input, self.session_id, self.model))
+        return tuid
+
+    def post_tool_result(self, tool_use_id: str, content: str, is_error: bool = False) -> None:
+        self.send(_messages.tool_result(tool_use_id, content, self.session_id, is_error))
+
+    def ask(self, question: str, timeout: float | None = None) -> str:
+        """Post *question* and return the text of the next phone message.
+
+        Meant for a handler that needs an answer mid-turn: that message answers
+        the question instead of queueing as a new turn."""
+        waiter: tuple[threading.Event, list[str]] = (threading.Event(), [])
+        self._question = waiter
+        try:
+            self.post_text(question)
+            self.set_status("requires_action", {"tool_name": "AskUserQuestion",
+                                                "action_description": question})
+            if not waiter[0].wait(timeout):
+                raise TimeoutError("no answer to question")
+            return waiter[1][0]
+        finally:
+            self._question = None
+            self.set_status("running")
 
     def ack(self, event_id: str, status: str) -> None:
         self._do(lambda h, s, j: _api.post_delivery(h, s, j, self.token.epoch,
                                                     [(event_id, status)]))
 
     def ask_permission(self, tool_name: str, tool_input: Json, description: str,
-                       timeout: float | None = None) -> Json:
+                       timeout: float | None = None, tool_use_id: str | None = None) -> Json:
         """Prompt on the phone (§5); returns the phone's `response` dict
-        ({"behavior": "allow", ...} or {"behavior": "deny", ...})."""
-        rid, tuid = _messages.new_uuid(), "toolu_" + _messages.new_uuid().replace("-", "")[:24]
+        ({"behavior": "allow", ...} or {"behavior": "deny", ...}).
+        Pass the `tool_use_id` of a `post_tool_use` to attach the prompt to it."""
+        rid, tuid = _messages.new_uuid(), tool_use_id or _messages.new_tool_use_id()
         waiter: tuple[threading.Event, list[Json]] = (threading.Event(), [])
         self._pending[rid] = waiter
         self.send(_messages.can_use_tool(rid, tool_name, tool_input, tuid))
@@ -179,7 +216,7 @@ class Worker:
             "pending_action": None, "pending_actions": None, "task_summary": None})
         self.beat()
         if self.cwd:
-            self.send(_messages.system_init(self.session_id, self.cwd))
+            self.send(_messages.system_init(self.session_id, self.cwd, self.model, self.tools))
         for target in (self._heartbeat_loop, self._sse_loop, self._handler_loop):
             t = threading.Thread(target=target, daemon=True, name=target.__name__)
             t.start()
@@ -263,7 +300,12 @@ class Worker:
         self._seen.add(eid)
         self.ack(eid, "received")
         kind = payload.get("type")
-        if kind == "user":
+        question = self._question
+        if kind == "user" and question is not None and not question[0].is_set():
+            question[1].append(_messages.user_text(payload))
+            question[0].set()
+            self.ack(eid, "processed")
+        elif kind == "user":
             self._inbox.put(frame)
         elif kind == "control_request" and frame.get("source") != "worker":
             self._on_control_request(payload)

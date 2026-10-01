@@ -5,7 +5,7 @@ Remote Control API**: put a session on your phone (Claude app / claude.ai/code),
 push messages to it, receive what you type on the phone.
 
 - 📄 Spec: [REMOTE_CONTROL_API.md](REMOTE_CONTROL_API.md) (reverse-engineered from Claude Code 2.1.286, verified live)
-- 🧪 Executable spec: `tests/fake_server.py` encodes the server contract; `tests/` drives the client against it
+- 🧪 Executable spec: `ccremote.testing` (in-memory `FakeServer`) encodes the server contract, reusable by downstream tests; `tests/` drives the client against it
 - 🐍 Library: `ccremote/` — one module per doc section
 
 Unofficial; the API is undocumented and may change.

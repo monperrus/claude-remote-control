@@ -8,8 +8,7 @@ import json
 import pytest
 
 from ccremote import Credentials, _api
-
-from .fake_server import OAUTH, TRUSTED, FakeServer
+from ccremote.testing import OAUTH, TRUSTED, FakeServer
 
 
 def test_create_and_bridge(server: FakeServer) -> None:

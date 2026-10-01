@@ -9,8 +9,7 @@ from typing import Any
 import pytest
 
 from ccremote import EpochSuperseded, SessionEnded, Worker, open_session
-
-from .fake_server import FakeServer
+from ccremote.testing import FakeServer
 
 
 def _types(server: FakeServer, sid: str) -> list[str]:
@@ -150,3 +149,74 @@ def test_rebridges_before_jwt_expiry(server: FakeServer, creds: Callable[[], Any
     server.wait_for(lambda: w.token.epoch > epoch0)
     w.close()
     assert s.epoch == w.token.epoch and s.worker_puts[-1]["connection_status"] == "disconnected"
+
+
+def test_tool_use_and_result(server: FakeServer, creds: Callable[[], Any]) -> None:
+    """A handler shows its tool calls mid-turn, then the final reply (§3)."""
+    def handler(text: str, p: Any) -> str:
+        tuid = w.post_tool_use("Bash", {"command": "ls"})
+        w.post_tool_result(tuid, "a\nb")
+        w.post_text("thinking")
+        return "done"
+
+    w = _open(server, creds, handler=handler, model="m1")
+    eid = server.phone_user(w.session_id, "go")
+    s = server.sessions[w.session_id]
+    server.wait_for(lambda: (eid, "processed") in s.deliveries)
+    w.close()
+    out = [e["payload"] for e in s.outbound][1:]  # skip system init
+    assert [p["type"] for p in out] == ["assistant", "user", "assistant", "assistant", "result"]
+    use = out[0]["message"]
+    assert use["model"] == "m1" and use["stop_reason"] == "tool_use"
+    block = use["content"][0]
+    assert block["type"] == "tool_use" and block["name"] == "Bash"
+    assert out[1]["message"]["content"][0] == {"type": "tool_result", "tool_use_id": block["id"],
+                                               "content": "a\nb", "is_error": False}
+    assert out[3]["message"]["content"] == [{"type": "text", "text": "done"}]
+
+
+def test_system_init_carries_model_and_tools(server: FakeServer,
+                                             creds: Callable[[], Any]) -> None:
+    w = _open(server, creds, model="m1", tools=["Bash"])
+    w.close()
+    init = server.sessions[w.session_id].outbound[0]["payload"]
+    assert init["model"] == "m1" and init["tools"] == ["Bash"]
+
+
+def test_ask_takes_next_message_as_answer(server: FakeServer, creds: Callable[[], Any]) -> None:
+    answers: list[str] = []
+
+    def handler(text: str, p: Any) -> str:
+        answers.append(w.ask("which branch?", timeout=3))
+        return "ok"
+
+    w = _open(server, creds, handler=handler)
+    sid = w.session_id
+    s = server.sessions[sid]
+    first = server.phone_user(sid, "deploy")
+    server.wait_for(lambda: any(p.get("worker_status") == "requires_action"
+                                for p in s.worker_puts))
+    reply = server.phone_user(sid, "main")
+    server.wait_for(lambda: (first, "processed") in s.deliveries)
+    w.close()
+    assert answers == ["main"]
+    assert (reply, "processed") in s.deliveries
+    assert [p["type"] for p in (e["payload"] for e in s.outbound)].count("result") == 1
+
+
+def test_permission_prompt_attached_to_tool_use(server: FakeServer,
+                                                creds: Callable[[], Any]) -> None:
+    w = _open(server, creds)
+    sid = w.session_id
+    t = threading.Thread(target=lambda: w.ask_permission(
+        "Bash", {"command": "make"}, "Run make", timeout=3, tool_use_id="toolu_x"))
+    t.start()
+    s = server.sessions[sid]
+    server.wait_for(lambda: any(e["payload"]["type"] == "control_request" for e in s.outbound))
+    req = next(e["payload"] for e in s.outbound if e["payload"]["type"] == "control_request")
+    assert req["request"]["tool_use_id"] == "toolu_x"
+    server.phone_send(sid, {"type": "control_response", "response": {
+        "subtype": "success", "request_id": req["request_id"],
+        "response": {"behavior": "deny", "message": "no"}}})
+    t.join(3)
+    w.close()

@@ -10,8 +10,7 @@ from pathlib import Path
 import pytest
 
 from ccremote import _cli
-
-from .fake_server import FakeServer
+from ccremote.testing import FakeServer
 
 
 @pytest.fixture

@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 
 from ccremote import Credentials
-
-from .fake_server import OAUTH, TRUSTED, FakeServer
+from ccremote.testing import OAUTH, TRUSTED, FakeServer
 
 
 @pytest.fixture

@@ -6,8 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ccremote import Environment
-
-from .fake_server import FakeServer
+from ccremote.testing import FakeServer
 
 
 def test_environment_lifecycle(server: FakeServer, creds: Callable[[], Any]) -> None:
