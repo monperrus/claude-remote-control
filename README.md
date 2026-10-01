@@ -48,6 +48,18 @@ with httpx.Client(timeout=20) as http:
     w.wait()                                   # until archived from the phone / error
 ```
 
+Inside a handler, a turn can show its steps before the final reply:
+
+```python
+tuid = w.post_tool_use("Bash", {"command": "make"})   # tool call card
+w.post_tool_result(tuid, "ok", is_error=False)        # its output
+w.post_text("built, now testing")                     # assistant text, turn not over
+branch = w.ask("which branch?")                       # next phone message is the answer
+```
+
+`Worker(model=…, tools=[…])` sets what `system/init` and assistant messages
+report. Downstream tests can run against `ccremote.testing.FakeServer`.
+
 Module map: `_api` endpoints (§2–§6) · `_sse` stream framing (§4) · `_messages`
 SDK payloads (§3, §5) · `_worker` heartbeat/SSE/acks/control loop · `_session`
 env-less mode · `_environment` environment mode · `_cli`.
