@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ccremote"
+version = "0.1.0"
+description = "Reference implementation of the Claude Code Remote Control API"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.27"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov", "mypy", "ruff"]
+
+[project.scripts]
+ccremote = "ccremote._cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ccremote"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: hits api.anthropic.com with your claude.ai login (run with -m live)"]
+addopts = "-m 'not live'"
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+strict = true

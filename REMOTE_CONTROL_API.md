@@ -257,7 +257,9 @@ the worker back to `running`.
 ## 6. Environment mode (phone starts sessions on your machine)
 
 What `claude remote-control` does. Your machine is listed as an environment;
-sessions started on it from the phone become work items.
+sessions started on it from the phone become work items. Register → empty poll →
+deregister ✅ verified live (`tests/test_live.py`). Picking up a session started from the
+phone is implemented from the code but not yet verified live.
 
 ```
 POST /v1/environments/bridge          (OAuth; + beta environments-2025-11-01)
@@ -309,14 +311,18 @@ Poll cadence defaults: 2 s idle / partial capacity, 10 min at capacity;
 - `403 untrusted_device` → add `X-Trusted-Device-Token`.
 - 4xx on `/worker/events` drops the batch (CC drops ephemerals first, retries durable).
 
-## 8. Reference client
+## 8. Reference implementation
 
-`rc_probe.py` runs §2–§4 end to end: create → `/bridge` → online → post one
-assistant message → listen on SSE for N seconds (acking deliveries) → disconnect → archive.
+The `ccremote` package in this repo implements this document, one module per section:
+`_api.py` (§2–§6, one function per endpoint), `_sse.py` (§4 framing),
+`_messages.py` (§3/§5 payloads), `_worker.py` (§2.3–§5 loops), `_session.py`
+(env-less), `_environment.py` (§6). `tests/fake_server.py` is the server side of this
+contract as code: the test suite is the executable spec.
 
 ```
-python3 rc_probe.py 300           # listen 5 min; send a message from the phone meanwhile
-python3 rc_probe.py 300 --keep    # don't archive
+ccremote serve --exec 'tr a-z A-Z'   # session on the phone, replies in upper case
+ccremote env                          # environment mode
+pytest -m live                        # check this document against the real API
 ```
 
 Source map (2.1.286 bundle module → role): bridge API client = environment

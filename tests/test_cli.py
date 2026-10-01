@@ -1,0 +1,66 @@
+"""CLI against the fake server."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from ccremote import _cli
+
+from .fake_server import FakeServer
+
+
+@pytest.fixture
+def cli(server: FakeServer, creds_file: Path, monkeypatch: pytest.MonkeyPatch) -> FakeServer:
+    monkeypatch.setattr(_cli, "make_client", server.client)
+    return server
+
+
+def test_serve_exec_json(cli: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
+    def phone() -> None:
+        cli.wait_for(lambda: bool(cli.sessions))
+        cli.phone_user(next(iter(cli.sessions)), "a b c")
+
+    threading.Thread(target=phone).start()
+    assert _cli.main(["serve", "--exec", "wc -w", "--duration", "1", "--json"]) == 0
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e["event"] for e in events] == ["online", "user", "offline"]
+    assert events[0]["url"].startswith("https://claude.ai/code/session_")
+    s = next(iter(cli.sessions.values()))
+    assert s.status == "archived"
+    texts = [e["payload"]["message"]["content"][0]["text"] for e in s.outbound
+             if e["payload"]["type"] == "assistant"]
+    assert texts == ["3"]
+
+
+def test_serve_keep(cli: FakeServer) -> None:
+    assert _cli.main(["serve", "--duration", "0.2", "--keep"]) == 0
+    assert next(iter(cli.sessions.values())).status == "active"
+
+
+def test_list_and_archive(cli: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
+    _cli.main(["serve", "--duration", "0.1", "--keep", "--title", "kept"])
+    capsys.readouterr()
+    assert _cli.main(["list", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert [r["title"] for r in rows] == ["kept"]
+    assert _cli.main(["archive", rows[0]["id"]]) == 0
+    _cli.main(["list"])
+    assert capsys.readouterr().out == ""
+
+
+def test_env_cli(cli: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
+    t0 = time.time()
+    assert _cli.main(["env", "--duration", "0.3", "--json"]) == 0
+    assert time.time() - t0 < 5
+    events = [json.loads(x)["event"] for x in capsys.readouterr().out.splitlines()]
+    assert events == ["registered", "closed"] and not cli.envs
+
+
+def test_api_error_exit_code(cli: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _cli.main(["archive", "cse_missing"]) == 1
+    assert "404" in capsys.readouterr().err

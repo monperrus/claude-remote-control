@@ -1,0 +1,46 @@
+"""Live checks against api.anthropic.com (`pytest -m live`); uses your claude.ai login.
+
+Creates one short-lived session and one environment, and removes both.
+"""
+
+from __future__ import annotations
+
+import os
+
+import httpx
+import pytest
+
+import ccremote
+from ccremote import _api
+
+pytestmark = pytest.mark.live
+
+
+@pytest.fixture
+def http() -> httpx.Client:
+    return httpx.Client(timeout=20)
+
+
+def test_session_round_trip(http: httpx.Client) -> None:
+    creds = ccremote.from_file()
+    w = ccremote.open_session(http, creds, "ccremote live test", os.getcwd())
+    try:
+        w.start()
+        w.say("ccremote live test")
+        s = _api.get_session(http, creds(), w.session_id)
+        assert s["environment_kind"] == "bridge" and s["worker_status"] == "idle"
+        assert w.session_id in {r["id"] for r in _api.list_sessions(http, creds())}
+    finally:
+        w.close()
+        _api.archive_session(http, creds(), w.session_id)
+    assert _api.get_session(http, creds(), w.session_id)["status"] == "archived"
+
+
+def test_environment_register_poll_deregister(http: httpx.Client) -> None:
+    env = ccremote.Environment(http, ccremote.from_file(), "ccremote-live-test", os.getcwd())
+    env.register()
+    try:
+        assert env.env_id
+        env.poll_once()
+    finally:
+        env.close()

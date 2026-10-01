@@ -1,0 +1,61 @@
+"""§1–§2, §6 wire contract of single endpoints."""
+
+from __future__ import annotations
+
+import base64
+import json
+
+import pytest
+
+from ccremote import Credentials, _api
+
+from .fake_server import OAUTH, TRUSTED, FakeServer
+
+
+def test_create_and_bridge(server: FakeServer) -> None:
+    http, c = server.client(), Credentials(OAUTH, TRUSTED)
+    s = _api.create_session(http, c, "t", "/tmp")
+    assert s["id"].startswith("cse_") and s["connection_status"] == "disconnected"
+    w1 = _api.bridge(http, c, s["id"])
+    w2 = _api.bridge(http, c, s["id"])
+    assert isinstance(w1.worker_epoch, int)  # sent as a string on the wire
+    assert w2.worker_epoch == w1.worker_epoch + 1, "every /bridge call bumps the epoch"
+    req = server.requests[0]
+    assert req.headers["anthropic-version"] == "2023-06-01"
+    assert req.headers["authorization"] == f"Bearer {OAUTH}"
+
+
+def test_stale_epoch_gets_409(server: FakeServer) -> None:
+    http, c = server.client(), Credentials(OAUTH, TRUSTED)
+    sid = _api.create_session(http, c, "t", "/tmp")["id"]
+    w = _api.bridge(http, c, sid)
+    base = _api.session_base(w.api_base_url, sid)
+    _api.put_worker(http, base, w.worker_jwt, w.worker_epoch, worker_status="idle")
+    with pytest.raises(_api.ApiError) as e:
+        _api.put_worker(http, base, w.worker_jwt, w.worker_epoch + 7, worker_status="idle")
+    assert e.value.status == 409 and e.value.reason == "epoch_conflict"
+
+
+def test_archive_needs_trusted_device_token(server: FakeServer) -> None:
+    http = server.client()
+    sid = _api.create_session(http, Credentials(OAUTH), "t", "/tmp")["id"]
+    with pytest.raises(_api.ApiError) as e:
+        _api.archive_session(http, Credentials(OAUTH), sid)
+    assert e.value.status == 403 and e.value.reason == "untrusted_device"
+    _api.archive_session(http, Credentials(OAUTH, TRUSTED), sid)
+    _api.archive_session(http, Credentials(OAUTH, TRUSTED), sid)  # 409 = already archived: ok
+
+
+def test_list_sessions(server: FakeServer) -> None:
+    http, c = server.client(), Credentials(OAUTH, TRUSTED)
+    sid = _api.create_session(http, c, "listed", "/tmp")["id"]
+    assert [r["id"] for r in _api.list_sessions(http, c)] == [sid]
+
+
+def test_decode_work_secret() -> None:
+    raw = {"version": 1, "session_ingress_token": "tok", "api_base_url": "https://x"}
+    enc = base64.urlsafe_b64encode(json.dumps(raw).encode()).decode().rstrip("=")
+    assert _api.decode_work_secret(enc)["session_ingress_token"] == "tok"
+    bad = base64.urlsafe_b64encode(json.dumps({"version": 2}).encode()).decode()
+    with pytest.raises(ValueError, match="version"):
+        _api.decode_work_secret(bad)
