@@ -28,6 +28,7 @@ ccremote serve --session cse_… --keep   # reattach to an existing session, don
 ccremote env --exec ./bot.sh            # register this machine; start sessions on it from the app
 ccremote list [--all] [--json]
 ccremote archive cse_…
+ccremote send cse_… 'hello'           # post as if typed on the phone (silent; --json)
 ```
 
 `serve`/`env` print one line per event, or JSON lines with `--json`.

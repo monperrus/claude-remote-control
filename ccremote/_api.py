@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -136,6 +137,19 @@ def list_events(http: httpx.Client, creds: Credentials, session_id: str, limit: 
     d = _call(http, "GET", f"{base}/v1/code/sessions/{session_id}/events",
               _oauth_headers(creds, trusted=True), params={"limit": limit, "sort_order": order})
     return d.get("data", [])  # type: ignore[no-any-return]
+
+
+def send_user_message(http: httpx.Client, creds: Credentials, session_id: str, text: str,
+                      base: str = BASE_URL) -> Json:
+    """POST …/events as the phone: the worker gets *text* as a `source: client` user
+    message. Needs the trusted-device token (403 without); 409 once archived.
+    Returns the result entry ({event_id, sequence_num, duplicate})."""
+    payload = {"type": "user", "uuid": str(uuid.uuid4()),
+               "message": {"role": "user", "content": text}}
+    d = _call(http, "POST", f"{base}/v1/code/sessions/{session_id}/events",
+              _oauth_headers(creds, trusted=True),
+              {"events": [{"event_type": "user", "payload": payload}]})
+    return d["results"][0]  # type: ignore[no-any-return]
 
 
 def update_session(http: httpx.Client, creds: Credentials, session_id: str, fields: Json,

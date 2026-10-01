@@ -4,8 +4,10 @@
   ccremote env     [--machine-name N] [--dir D] [--exec CMD] [--duration S] [--keep]
   ccremote list    [--all] [--json]
   ccremote archive ID...
+  ccremote send    ID TEXT [--json]
 
 Phone messages are answered by CMD (message on stdin, reply = stdout) or echoed.
+`send` posts TEXT as if typed on the phone (silent unless --json).
 """
 
 from __future__ import annotations
@@ -123,6 +125,13 @@ def cmd_archive(a: argparse.Namespace, http: httpx.Client) -> int:
     return 0
 
 
+def cmd_send(a: argparse.Namespace, http: httpx.Client) -> int:
+    r = _api.send_user_message(http, from_file()(), a.id, a.text)
+    if a.json:
+        print(json.dumps({"event": "sent", "session_id": a.id, **r}))
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ccremote", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -157,6 +166,11 @@ def parser() -> argparse.ArgumentParser:
     ar = sub.add_parser("archive", help="archive sessions")
     ar.add_argument("ids", nargs="+")
     common(ar)
+
+    se = sub.add_parser("send", help="post a message as if typed on the phone")
+    se.add_argument("id", help="cse_… session")
+    se.add_argument("text")
+    common(se)
     return p
 
 
@@ -171,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     with make_client() as http:
         try:
             return {"serve": cmd_serve, "env": cmd_env, "list": cmd_list,
-                    "archive": cmd_archive}[a.cmd](a, http)
+                    "archive": cmd_archive, "send": cmd_send}[a.cmd](a, http)
         except _api.ApiError as err:
             print(f"❌ {err}", file=sys.stderr)
             return 1

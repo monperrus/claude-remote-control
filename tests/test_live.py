@@ -6,6 +6,7 @@ Creates one short-lived session and one environment, and removes both.
 from __future__ import annotations
 
 import os
+import threading
 
 import httpx
 import pytest
@@ -36,6 +37,28 @@ def test_session_round_trip(http: httpx.Client) -> None:
         w.close()
         _api.archive_session(http, creds(), w.session_id)
     assert _api.get_session(http, creds(), w.session_id)["status"] == "archived"
+
+
+def test_send_as_the_phone(http: httpx.Client) -> None:
+    creds = ccremote.from_file()
+    got = threading.Event()
+
+    def handler(text: str, _payload: object) -> str:
+        got.set()
+        return "re: " + text
+
+    w = ccremote.open_session(http, creds, "ccremote live send", os.getcwd(), handler=handler)
+    try:
+        w.start()
+        r = _api.send_user_message(http, creds(), w.session_id, "ping")
+        assert r["event_id"] and not r["duplicate"]
+        assert got.wait(20)
+    finally:
+        w.close()
+        _api.archive_session(http, creds(), w.session_id)
+    with pytest.raises(_api.ApiError) as err:
+        _api.send_user_message(http, creds(), w.session_id, "late")
+    assert err.value.status == 409
 
 
 def test_environment_register_poll_deregister(http: httpx.Client) -> None:

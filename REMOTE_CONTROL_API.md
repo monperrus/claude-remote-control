@@ -226,6 +226,28 @@ POST S/worker/events/delivery   (worker_jwt)
 Statuses in order: `received` → `processing` (turn started) → `processed`.
 Unacked user events are redelivered after reconnect.
 
+### 4.1 Send as the phone (client lane)
+
+What the app does when you type: any process holding the claude.ai login can
+do the same, which makes scripted end-to-end tests possible without a phone.
+✅ verified live 2026-10-01.
+
+```
+POST /v1/code/sessions/{cse_id}/events   (OAuth + X-Trusted-Device-Token)
+{ "events": [ { "event_type": "user",
+                "payload": { "type": "user", "uuid": "<uuid4>",
+                             "message": { "role": "user", "content": "hello" } } } ] }
+→ 200 { "attestation_feedback": null,
+        "results": [ { "event_id": "…", "sequence_num": "7", "duplicate": false } ] }
+```
+
+- The worker receives it on its stream as a `client_event` with
+  `source: "client"`, exactly like a phone message.
+- `event_type` is required (400 `events[0]: event_type is required`), and the
+  bare payload is refused (400 `message: Extra inputs are not permitted`).
+- No trusted-device token → 403 `elevated session requires a trusted device`.
+- Archived session → 409 `session_not_active`.
+
 ## 5. Control messages (both directions)
 
 Same envelope as the SDK control protocol.

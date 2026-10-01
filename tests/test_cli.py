@@ -36,6 +36,31 @@ def test_serve_exec_json(cli: FakeServer, capsys: pytest.CaptureFixture[str]) ->
     assert texts == ["3"]
 
 
+def test_send_reaches_the_worker(cli: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
+    def phone() -> None:
+        cli.wait_for(lambda: bool(cli.sessions))
+        sid = next(iter(cli.sessions))
+        cli.wait_for(lambda: cli.sessions[sid].connection_status == "connected")
+        assert _cli.main(["send", sid, "one two"]) == 0
+        assert _cli.main(["send", sid, "x", "--json"]) == 0
+
+    t = threading.Thread(target=phone)
+    t.start()
+    assert _cli.main(["serve", "--exec", "wc -w", "--duration", "1.5", "--keep"]) == 0
+    t.join()
+    sent = [json.loads(line) for line in capsys.readouterr().out.splitlines()
+            if line.startswith("{")]
+    assert [e["event"] for e in sent] == ["sent"]
+    assert sent[0]["event_id"] and not sent[0]["duplicate"]
+    s = next(iter(cli.sessions.values()))
+    assert [e["source"] for e in s.inbound if e.get("event_type") == "user"] == ["client"] * 2
+    texts = [e["payload"]["message"]["content"][0]["text"] for e in s.outbound
+             if e["payload"]["type"] == "assistant"]
+    assert texts == ["2", "1"]
+    s.status = "archived"
+    assert _cli.main(["send", s.id, "late"]) == 1
+
+
 def test_serve_keep(cli: FakeServer) -> None:
     assert _cli.main(["serve", "--duration", "0.2", "--keep"]) == 0
     assert next(iter(cli.sessions.values())).status == "active"

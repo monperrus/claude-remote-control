@@ -182,6 +182,18 @@ class FakeServer:
                 return _err(409, "conflict")
             s.status = "archived"
             return httpx.Response(200, json={"session": self._shape(s)})
+        if rest == ["events"] and req.method == "POST":  # the phone's lane
+            if req.headers.get("x-trusted-device-token") != TRUSTED:
+                return httpx.Response(403, json={"error": {"type": "permission_error",
+                                                           "resource": "untrusted_device"}})
+            if s.status == "archived":
+                return _err(409, "session_not_active")
+            results = []
+            for ev in body["events"]:
+                eid = self.phone_send(sid, dict(ev["payload"]), ev["event_type"])
+                results.append({"event_id": eid, "sequence_num": str(len(s.inbound)),
+                                "duplicate": False})
+            return httpx.Response(200, json={"attestation_feedback": None, "results": results})
         if rest[0] != "worker":
             return _err(404, "not_found_error")
         # --- worker lane: Bearer must be the current worker token ---
