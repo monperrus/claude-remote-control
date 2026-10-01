@@ -1,0 +1,296 @@
+# Claude Code Remote Control API
+
+Reverse-engineered from Claude Code **2.1.286** (`bin/claude.exe`, Bun bundle) and
+verified live against `api.anthropic.com` on 2026-10-01. Undocumented and
+unsupported; field names and gates may change with any release.
+
+Remote Control lets a process on your machine show up as a session in the
+Claude app / claude.ai/code, push transcript events to it, and receive the
+messages you type on your phone. There are two ways in:
+
+- **Env-less session ("v2", what `/remote-control` in a REPL uses)** — you create
+  the session yourself and attach as its *worker*. Simplest. ✅ verified live.
+- **Environment ("bridge", what `claude remote-control` uses)** — you register
+  your machine as an *environment*; the phone starts sessions on it and you
+  pick them up by long-polling for *work*. Needed if you want the phone to
+  start new sessions on your machine.
+
+Both end in the same place: a **CCR v2 worker** talking to
+`{api_base_url}/v1/code/sessions/{cse_id}/worker/*`.
+
+## 1. Auth & common headers
+
+| Credential | Where from | Used for |
+|---|---|---|
+| OAuth access token | `~/.claude/.credentials.json` → `claudeAiOauth.accessToken` (claude.ai login, scope `user:sessions:claude_code`) | session create, `/bridge`, environment register, archive |
+| Trusted-device token | same file → `trustedDeviceToken` | header `X-Trusted-Device-Token`; **required** to archive (sessions are created `security_tier: "elevated"`) |
+| `worker_jwt` / `session_ingress_token` (`sk-ant-si-…`) | `/bridge` response, or decoded work secret | every `/worker/*` call |
+| `environment_secret` | environment register response | `work/poll` |
+
+Headers on every call:
+
+```
+Authorization: Bearer <token>
+Content-Type: application/json
+anthropic-version: 2023-06-01
+User-Agent: claude-cli/2.1.286 (external, cli)      # any UA works
+```
+
+Environment endpoints additionally send
+`anthropic-beta: environments-2025-11-01` and `x-environment-runner-version: <cc version>`.
+Legacy `/v1/sessions/session_*` endpoints need `anthropic-beta: ccr-byoc-2025-07-29`
+and `x-organization-uuid`.
+
+IDs: the same session is `cse_XXXX` on `/v1/code/sessions` and `session_XXXX`
+on legacy `/v1/sessions` (swap the prefix). Base URL `https://api.anthropic.com`.
+
+## 2. Appear in the session list (env-less, recommended)
+
+### 2.1 Create the session
+
+```
+POST /v1/code/sessions          (OAuth token)
+{
+  "title": "my thing",
+  "bridge": {},                         // marks it as a Remote Control session
+  "config": { "cwd": "/path", "model": "claude-opus-5-5" },   // model optional
+  "tags": ["..."],                      // optional
+  "session_grouping_id": "..."          // optional (Project)
+}
+→ 200 { "session": { "id": "cse_01…", "environment_kind": "bridge",
+        "session_url": "https://claude.ai/code/cshk_…", "status": "active",
+        "connection_status": "disconnected", "worker_status": "WORKER_STATUS_UNSPECIFIED", … } }
+```
+
+The session is now in the list on phone/web, shown as disconnected.
+Optional `config.sources` / `outcomes` carry git repo + branch context.
+
+### 2.2 Get worker credentials
+
+```
+POST /v1/code/sessions/{cse_id}/bridge   (OAuth token, + X-Trusted-Device-Token if you have it)
+{}
+→ 200 { "worker_jwt": "sk-ant-si-…", "expires_in": 46800,
+        "api_base_url": "https://api.anthropic.com", "worker_epoch": "1" }
+```
+
+- `worker_epoch` arrives as a string; parse to int. Every `/worker*` write must
+  carry it. Calling `/bridge` again **bumps the epoch** and supersedes the
+  previous worker (old one gets `409`).
+- Refresh: call `/bridge` again before `expires_in` runs out (CC refreshes
+  `token_refresh_buffer_ms` early), adopt the new JWT + epoch.
+- 403 with `error.resource: "untrusted_device"` → send the trusted-device token.
+
+Session base for everything below: `S = {api_base_url}/v1/code/sessions/{cse_id}`.
+
+### 2.3 Go online
+
+```
+PUT  S/worker            (worker_jwt)
+{ "worker_status": "idle", "worker_epoch": 1,
+  "external_metadata": { "pending_action": null, "pending_actions": null, "task_summary": null } }
+→ 200 {}
+
+POST S/worker/heartbeat  (worker_jwt)
+{ "session_id": "cse_…", "worker_epoch": 1 }
+→ 200 { "heartbeat_interval_seconds": 20 }
+```
+
+Keep heartbeating at the advised interval (default 20 s) and keep the SSE
+stream (§4) open: the session then reads `connection_status: "connected"`.
+`GET S/worker` returns current `{worker: {worker_status, worker_epoch, external_metadata, internal_metadata}}`
+(useful to restore state after a restart).
+
+Worker status values for `PUT S/worker`: `idle` | `running` | `requires_action`.
+With `requires_action` also send
+`requires_action_details: {tool_name, action_description, request_id, tool_use_id, display_tool_name?, raw_command?}` —
+this is what makes the phone show "needs your approval".
+Other `PUT S/worker` fields: `external_metadata` (merged), `internal_metadata`,
+`connection_status: "disconnected"` (sent on clean shutdown).
+
+### 2.4 Rename / archive
+
+```
+PUT  /v1/code/sessions/{cse_id}           { "title": "new title" }   (OAuth)
+POST /v1/code/sessions/{cse_id}/archive   {}   (OAuth + X-Trusted-Device-Token; 409 = already archived)
+POST /v1/code/sessions/{cse_id}/unarchive {}   (reattach to an old session)
+GET  /v1/code/sessions/{cse_id}           → { "response_shape": {…session…} }
+```
+
+## 3. Push messages (worker → phone)
+
+```
+POST S/worker/events     (worker_jwt)
+{ "worker_epoch": 1,
+  "events": [ { "payload": <SDK message>, "ephemeral": false } ] }
+→ 200 { "has_subscribers": false,
+        "results": [ { "event_id": "…", "sequence_num": "1", "duplicate": false } ] }
+```
+
+- `payload` is a Claude Agent SDK **stream-json output message** (what
+  `claude -p --output-format stream-json` prints), plus a `uuid` (required;
+  server dedupes on it → `duplicate: true`). Batches of up to 100 events / 10 MB.
+- `has_subscribers` tells you whether a phone/web client is currently watching.
+- `ephemeral: true` events (partial `stream_event` deltas, `keep_alive`) are
+  shown live but not persisted.
+
+Minimal assistant message (verified rendering):
+
+```json
+{ "type": "assistant", "uuid": "<uuid4>", "session_id": "cse_…", "parent_tool_use_id": null,
+  "message": { "id": "msg_…", "type": "message", "role": "assistant", "model": "…",
+    "content": [ { "type": "text", "text": "Hello from my machine" } ],
+    "stop_reason": "end_turn", "stop_sequence": null,
+    "usage": { "input_tokens": 0, "output_tokens": 0 } } }
+```
+
+Other payload types CC sends: `system` (`subtype: "init"` with model/tools/cwd;
+`task_started`/`task_notification`/…), `user` (echo of prompts and
+`tool_result`s), `result` (`subtype: "success"`, end of turn), `stream_event`
+(ephemeral token deltas), `control_request` (see §5), `keep_alive`.
+
+Related lanes (same body shape): `POST S/worker/internal-events` (CC's private
+transcript copy, not shown to the user), `POST S/worker/diagnostics`.
+
+## 4. Receive messages (phone → worker)
+
+```
+GET S/worker/events/stream   (worker_jwt)
+Accept: text/event-stream
+[Last-Event-ID: <seq>]          // resume
+?from_sequence_num=<seq>        // resume (CC sends both)
+```
+
+Response headers include `x-ccr-session-writers: v=1; owner_account_only=true`.
+Frames:
+
+```
+:keepalive
+
+id: 7
+event: client_event
+data: {"event_id":"…","sequence_num":7,"event_type":"user","source":"client",
+       "created_at":"…","payload":{"type":"user","uuid":"…",
+       "message":{"role":"user","content":"hi from my phone"}, "parent_tool_use_id":null}}
+
+event: ephemeral_event
+data: {"event_type":"heartbeat_probe" | "owner_present", …}
+```
+
+- Only `event: client_event` carries messages; `payload` is an SDK
+  **stream-json input message** — `user` (text or content blocks, may include
+  images) or `control_request` / `control_response` (§5).
+- Track the highest `id` and reconnect with it after drops; the stream ends
+  periodically by design — just reconnect (CC backs off with jitter).
+- Ignore `control_request`s with `source: "worker"` (your own echoes).
+- A `heartbeat_probe` ephemeral means "beat now": send `/worker/heartbeat` immediately.
+
+Acknowledge delivery (drives the read/delivered ticks on the phone):
+
+```
+POST S/worker/events/delivery   (worker_jwt)
+{ "worker_epoch": 1, "updates": [ { "event_id": "…", "status": "received" } ] }
+```
+
+Statuses in order: `received` → `processing` (turn started) → `processed`.
+Unacked user events are redelivered after reconnect.
+
+## 5. Control messages (both directions)
+
+Same envelope as the SDK control protocol.
+
+Phone → worker (`payload.type == "control_request"`):
+
+```json
+{ "type": "control_request", "request_id": "…",
+  "request": { "subtype": "interrupt" } }
+```
+
+Subtypes seen handled: `interrupt`, `set_permission_mode`, `set_model`,
+`set_max_thinking_tokens`, `initialize`, `end_session` (archived from the
+phone — stop), `can_use_tool` answers come back as `control_response`.
+Reply by posting to `/worker/events`:
+
+```json
+{ "type": "control_response",
+  "response": { "subtype": "success", "request_id": "…", "response": {} } }
+```
+
+(`subtype: "error"`, `error: "…"` for failures.)
+
+Worker → phone permission prompt: post a `control_request`
+`{subtype: "can_use_tool", tool_name, input, tool_use_id, …}` event **and**
+`PUT S/worker {worker_status: "requires_action", requires_action_details: …}`.
+The phone answers with a `control_response` whose `response` is
+`{behavior: "allow", updatedInput}` or `{behavior: "deny", message}`; then put
+the worker back to `running`.
+
+## 6. Environment mode (phone starts sessions on your machine)
+
+What `claude remote-control` does. Your machine is listed as an environment;
+sessions started on it from the phone become work items.
+
+```
+POST /v1/environments/bridge          (OAuth; + beta environments-2025-11-01)
+{ "machine_name": "laptop", "directory": "/repo", "branch": "main",
+  "git_repo_url": "…", "max_sessions": 1,
+  "metadata": { "worker_type": "…" },
+  "environment_id": "env_…"           // optional: re-register in place
+}
+→ 200 { "environment_id": "env_…", "environment_secret": "…" }
+  409 error_code=… "This folder is already served by another Claude Code on this device"
+```
+
+Loop:
+
+```
+GET  /v1/environments/{env}/work/poll?reclaim_older_than_ms=5000&poll_interval_ms=2000
+     (Bearer environment_secret) → 200 null (no work) | work item
+POST /v1/environments/{env}/work/{work_id}/ack        {}            (Bearer session_ingress_token)
+POST /v1/environments/{env}/work/{work_id}/heartbeat  {}  → {lease_extended, state}
+POST /v1/environments/{env}/work/{work_id}/stop       {"force": bool}
+POST /v1/environments/{env}/bridge/reconnect          {"session_id": "…"}   (re-queue after re-register)
+POST /v1/environments/bridge/{env}/offline            (on exit, keep env)
+DELETE /v1/environments/bridge/{env}                  (deregister)
+```
+
+Work item: `{ "id", "state", "secret", "data": { "type": "session" | "healthcheck", "id": "<session id>" } }`.
+`secret` is base64url JSON:
+
+```json
+{ "version": 1, "session_ingress_token": "sk-ant-si-…", "api_base_url": "https://api.anthropic.com",
+  "claude_code_args": {…}, "mcp_config": {…}, "auto_mode_environment": [...], "worktree": false }
+```
+
+Then: `POST {api_base_url}/v1/code/sessions/{id}/worker/register {}` (Bearer
+`session_ingress_token`) → `{worker_epoch}`, and continue exactly as §2.3–§5
+with `session_ingress_token` as the worker token. A repeat work item for a
+session you already run just carries a fresh token.
+
+Poll cadence defaults: 2 s idle / partial capacity, 10 min at capacity;
+401 → re-register (up to 3×), 404/410 → environment expired, 429 → honour `retry-after`.
+
+## 7. Errors that matter
+
+- `409` on any `/worker*` → epoch superseded (someone called `/bridge` again or
+  another worker registered). Reasons: `epoch_conflict`, `superseded_by_worker`,
+  `session_not_active` (archived), `epoch_stale`. Stop or re-`/bridge`.
+- `401` on worker calls → JWT expired: re-`/bridge` (env-less) or wait for the
+  next work item (env mode).
+- `403 untrusted_device` → add `X-Trusted-Device-Token`.
+- 4xx on `/worker/events` drops the batch (CC drops ephemerals first, retries durable).
+
+## 8. Reference client
+
+`rc_probe.py` runs §2–§4 end to end: create → `/bridge` → online → post one
+assistant message → listen on SSE for N seconds (acking deliveries) → disconnect → archive.
+
+```
+python3 rc_probe.py 300           # listen 5 min; send a message from the phone meanwhile
+python3 rc_probe.py 300 --keep    # don't archive
+```
+
+Source map (2.1.286 bundle module → role): bridge API client = environment
+register/poll/ack; `CCRClient` = `/worker`, `/worker/events`, delivery,
+heartbeat; `SSETransport` = `/worker/events/stream`; code-session helpers =
+`POST /v1/code/sessions`, `/bridge`, archive.
