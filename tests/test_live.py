@@ -30,6 +30,8 @@ def test_session_round_trip(http: httpx.Client) -> None:
         s = _api.get_session(http, creds(), w.session_id)
         assert s["environment_kind"] == "bridge" and s["worker_status"] == "idle"
         assert w.session_id in {r["id"] for r in _api.list_sessions(http, creds())}
+        types = [e["payload"]["type"] for e in _api.list_events(http, creds(), w.session_id)]
+        assert types[:3] == ["system", "assistant", "result"]
     finally:
         w.close()
         _api.archive_session(http, creds(), w.session_id)

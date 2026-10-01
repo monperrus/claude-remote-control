@@ -130,6 +130,14 @@ def list_sessions(http: httpx.Client, creds: Credentials, limit: int = 100,
     return out
 
 
+def list_events(http: httpx.Client, creds: Credentials, session_id: str, limit: int = 100,
+                order: str = "asc", base: str = BASE_URL) -> list[Json]:
+    """GET …/events: the transcript, both directions (needs the trusted-device token)."""
+    d = _call(http, "GET", f"{base}/v1/code/sessions/{session_id}/events",
+              _oauth_headers(creds, trusted=True), params={"limit": limit, "sort_order": order})
+    return d.get("data", [])  # type: ignore[no-any-return]
+
+
 def update_session(http: httpx.Client, creds: Credentials, session_id: str, fields: Json,
                    base: str = BASE_URL) -> None:
     """PUT /v1/code/sessions/{id}, e.g. {"title": "..."}."""

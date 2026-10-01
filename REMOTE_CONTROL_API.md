@@ -115,7 +115,13 @@ PUT  /v1/code/sessions/{cse_id}           { "title": "new title" }   (OAuth)
 POST /v1/code/sessions/{cse_id}/archive   {}   (OAuth + X-Trusted-Device-Token; 409 = already archived)
 POST /v1/code/sessions/{cse_id}/unarchive {}   (reattach to an old session)
 GET  /v1/code/sessions/{cse_id}           → { "response_shape": {…session…} }
+GET  /v1/code/sessions?limit=100[&cursor=]  → { "data": [session…], "next_cursor": … }
+GET  /v1/code/sessions/{cse_id}/events?limit=20&sort_order=asc|desc[&cursor=]
+     (OAuth + X-Trusted-Device-Token, else 403) → { "data": [ {event_type, payload, …} ] }
 ```
+
+The events endpoint returns the whole transcript: both directions, including the
+control requests and responses.
 
 ## 3. Push messages (worker → phone)
 
