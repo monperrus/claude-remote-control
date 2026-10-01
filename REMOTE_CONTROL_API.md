@@ -164,22 +164,47 @@ Accept: text/event-stream
 Response headers include `x-ccr-session-writers: v=1; owner_account_only=true`.
 Frames:
 
+Real frames received from the Android app (2026-10-01, ✅ verified), in arrival order
+when the phone opens the session and you type "yes":
+
 ```
 :keepalive
 
-id: 7
 event: client_event
-data: {"event_id":"…","sequence_num":7,"event_type":"user","source":"client",
-       "created_at":"…","payload":{"type":"user","uuid":"…",
-       "message":{"role":"user","content":"hi from my phone"}, "parent_tool_use_id":null}}
+id: 2
+data: {"event_id":"3f7d…","sequence_num":"2","event_type":"control_request","source":"client",
+       "payload":{"type":"control_request","request_id":"2823…","uuid":"3f7d…",
+                  "request":{"subtype":"initialize","promptSuggestions":true}},
+       "created_at":"2026-10-01T05:32:20.733265Z",
+       "device_attestation_status":"DEVICE_ATTESTATION_STATUS_VERIFIED",
+       "device_attestation_credential_tagged_id":"tdcred_…"}
+
+event: client_event
+id: 3
+data: {"event_id":"f294…","sequence_num":"3","event_type":"user","source":"client",
+       "payload":{"type":"user","uuid":"f294…",
+                  "message":{"role":"user","content":"yes"},
+                  "client_platform":"android","priority":"later",
+                  "server_received_wall_ms":1790832745023,"trace_context":"00-…"},
+       "created_at":"…", "device_attestation_status":"…", …}
+
+event: client_event
+id: 4
+data: {…"event_type":"control_request","payload":{"type":"control_request",
+       "request":{"subtype":"mcp_set_servers","servers":{"Claude_Code_Remote":{"headers":{…},"tools":[…]}}}}}
 
 event: ephemeral_event
 data: {"event_type":"heartbeat_probe" | "owner_present", …}
 ```
 
 - Only `event: client_event` carries messages; `payload` is an SDK
-  **stream-json input message** — `user` (text or content blocks, may include
+  **stream-json input message**: `user` (string or content blocks, may include
   images) or `control_request` / `control_response` (§5).
+- `sequence_num` is a **string**; `payload.uuid == event_id` for client events.
+- The user's text is `payload.message.content`. Ignore the extra keys
+  (`client_platform`, `priority`, `trace_context`, `server_received_wall_ms`).
+- The phone sends `initialize` (and `mcp_set_servers`) each time it opens the session.
+  Answer each with a `control_response` (§5), or the app may wait on it.
 - Track the highest `id` and reconnect with it after drops; the stream ends
   periodically by design — just reconnect (CC backs off with jitter).
 - Ignore `control_request`s with `source: "worker"` (your own echoes).
@@ -206,9 +231,13 @@ Phone → worker (`payload.type == "control_request"`):
   "request": { "subtype": "interrupt" } }
 ```
 
-Subtypes seen handled: `interrupt`, `set_permission_mode`, `set_model`,
-`set_max_thinking_tokens`, `initialize`, `end_session` (archived from the
-phone — stop), `can_use_tool` answers come back as `control_response`.
+Seen from the phone in practice: `initialize`, `mcp_set_servers` (✅ verified).
+Handled by CC per the code: `interrupt`, `set_permission_mode`, `set_model`,
+`end_session` (archived from the phone, so stop), plus many UI/file subtypes
+(`get_status`, `read_file`, `file_suggestions`, `get_workspace_diff`,
+`rewind_conversation`, …). Answers to `can_use_tool` come back as `control_response`.
+A minimal client can answer every unknown subtype with `subtype: "success"`
+and an empty `response` (or `error`).
 Reply by posting to `/worker/events`:
 
 ```json

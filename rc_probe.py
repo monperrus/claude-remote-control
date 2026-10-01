@@ -96,7 +96,7 @@ try:
         print("   SSE status", s.status_code, dict((k, v) for k, v in s.headers.items() if k.lower().startswith(("x-", "content-type"))))
         for line in s.iter_lines():
             if line:
-                print("   SSE>", line[:700], flush=True)
+                print("   SSE>", line[:4000], flush=True)
                 if line.startswith("data:"):
                     try:
                         ev = json.loads(line[5:])
