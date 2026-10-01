@@ -220,3 +220,11 @@ def test_permission_prompt_attached_to_tool_use(server: FakeServer,
         "response": {"behavior": "deny", "message": "no"}}})
     t.join(3)
     w.close()
+
+
+def test_archive(server: FakeServer, creds: Callable[[], Any]) -> None:
+    from ccremote import archive
+    w = _open(server, creds)
+    w.close()
+    archive(server.client(), creds, w.session_id)
+    assert server.sessions[w.session_id].status == "archived"

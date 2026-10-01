@@ -10,11 +10,11 @@ from __future__ import annotations
 from ._api import ApiError, WorkerCredentials
 from ._auth import Credentials, CredentialsSource, from_file
 from ._environment import Environment
-from ._session import attach, open_session, web_url
+from ._session import archive, attach, open_session, web_url
 from ._worker import EpochSuperseded, SessionEnded, Token, Worker
 
 __all__ = [
     "ApiError", "Credentials", "CredentialsSource", "Environment", "EpochSuperseded",
-    "SessionEnded", "Token", "Worker", "WorkerCredentials", "attach", "from_file",
+    "SessionEnded", "Token", "Worker", "WorkerCredentials", "archive", "attach", "from_file",
     "open_session", "web_url",
 ]

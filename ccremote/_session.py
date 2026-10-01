@@ -35,3 +35,9 @@ def open_session(http: httpx.Client, creds: CredentialsSource, title: str, cwd: 
     """Create a session listed on the phone and attach as its worker (not started)."""
     s = _api.create_session(http, creds(), title, cwd, base=base)
     return attach(http, creds, s["id"], base, cwd=cwd, **worker_kw)
+
+
+def archive(http: httpx.Client, creds: CredentialsSource, session_id: str,
+            base: str = _api.BASE_URL) -> None:
+    """Archive a session: it leaves the phone's list (409 already archived = ok)."""
+    _api.archive_session(http, creds(), session_id, base)
