@@ -211,8 +211,14 @@ def post_delivery(http: httpx.Client, s: str, jwt: str, epoch: int,
 
 
 def stream_events(http: httpx.Client, s: str, jwt: str, from_seq: int = 0,
-                  read_timeout: float = 60.0) -> Iterator[SseEvent]:
-    """GET /worker/events/stream (SSE). Yields frames until the server closes."""
+                  read_timeout: float = 30.0) -> Iterator[SseEvent]:
+    """GET /worker/events/stream (SSE). Yields frames until the server closes.
+
+    `read_timeout` is the maximum idle time between bytes on the wire. The
+    server sends keepalive comments more often than this, so a timeout means
+    the connection is dead (e.g. half-open TCP) even when the kernel still
+    believes it is up.
+    """
     h = headers(jwt, Accept="text/event-stream")
     params = {}
     if from_seq:

@@ -5,7 +5,9 @@
 - the SSE read loop with resume from the last sequence number,
 - delivery acks (received → processing → processed),
 - automatic answers to the phone's control requests,
-- a handler thread that turns each user message into a reply.
+- a handler thread that turns each user message into a reply,
+- a watchdog thread that reconnects the SSE stream when no frame (data
+  or keepalive) has arrived for `sse_stall_timeout_s` seconds.
 """
 
 from __future__ import annotations
@@ -91,6 +93,8 @@ class Worker:
         self._pending: dict[str, tuple[threading.Event, list[Json]]] = {}
         self._question: tuple[threading.Event, list[str]] | None = None
         self._threads: list[threading.Thread] = []
+        self._last_frame_at: float = time.monotonic()
+        self._sse_stall_timeout_s: float = 90.0
 
     # --- wire helpers -------------------------------------------------------
 
@@ -217,7 +221,8 @@ class Worker:
         self.beat()
         if self.cwd:
             self.send(_messages.system_init(self.session_id, self.cwd, self.model, self.tools))
-        for target in (self._heartbeat_loop, self._sse_loop, self._handler_loop):
+        for target in (self._heartbeat_loop, self._sse_loop, self._handler_loop,
+                       self._sse_watchdog_loop):
             t = threading.Thread(target=target, daemon=True, name=target.__name__)
             t.start()
             self._threads.append(t)
@@ -260,6 +265,7 @@ class Worker:
         while not self.stopped.is_set():
             try:
                 for ev in _api.stream_events(self.http, self.base, self.token.jwt, self.last_seq):
+                    self._last_frame_at = time.monotonic()
                     delay = self.reconnect_delay_s
                     if self.stopped.is_set():
                         return
@@ -283,6 +289,34 @@ class Worker:
             if self.stopped.wait(delay):
                 return
             delay = min(delay * 2, 30.0)
+
+    def _sse_watchdog_loop(self) -> None:
+        """Reconnect the SSE stream when no frame (data or keepalive) has
+        arrived for `_sse_stall_timeout_s` seconds. This catches dead TCP
+        connections that the kernel believes are alive."""
+        while not self.stopped.is_set():
+            time.sleep(5.0)
+            if self.stopped.is_set():
+                return
+            if time.monotonic() - self._last_frame_at > self._sse_stall_timeout_s:
+                log.warning("SSE stalled for %.0fs; forcing reconnect",
+                            time.monotonic() - self._last_frame_at)
+                self._drop_sse_socket()
+                self._last_frame_at = time.monotonic()
+
+    def _drop_sse_socket(self) -> None:
+        """Close the transport socket backing the current SSE connection."""
+        try:
+            transport = getattr(self.http, "_transport", None)
+            if transport is not None and hasattr(transport, "_pool"):
+                pool = transport._pool  # type: ignore[union-attr]
+                for conn in list(pool._connections):  # type: ignore[attr-defined]
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+        except Exception:
+            log.debug("failed to drop SSE socket", exc_info=True)
 
     def _on_frame(self, event: str | None, ident: str | None, data: str) -> None:
         if event == "ephemeral_event":

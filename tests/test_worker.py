@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -228,3 +229,16 @@ def test_archive(server: FakeServer, creds: Callable[[], Any]) -> None:
     w.close()
     archive(server.client(), creds, w.session_id)
     assert server.sessions[w.session_id].status == "archived"
+
+
+def test_sse_watchdog_reconnects_on_stall(server: FakeServer, creds: Callable[[], Any]) -> None:
+    """When no SSE frame arrives for _sse_stall_timeout_s, the watchdog drops
+    the socket and the stream reconnects."""
+    server.stream_hold_s = 10.0  # server holds the stream open forever
+    w = _open(server, creds)
+    s = server.sessions[w.session_id]
+    server.wait_for(lambda: len(s.stream_opens) >= 1)
+    w._sse_stall_timeout_s = 0.3
+    w._last_frame_at = time.monotonic() - 10.0  # pretend we are already stalled
+    server.wait_for(lambda: len(s.stream_opens) >= 2, timeout=15.0)
+    w.close()
