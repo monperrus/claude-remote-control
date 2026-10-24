@@ -309,12 +309,12 @@ class Worker:
         try:
             transport = getattr(self.http, "_transport", None)
             if transport is not None and hasattr(transport, "_pool"):
-                pool = transport._pool  # type: ignore[union-attr]
-                for conn in list(pool._connections):  # type: ignore[attr-defined]
+                pool = transport._pool
+                for conn in list(pool._connections):
                     try:
                         conn.close()
                     except Exception:
-                        pass
+                        log.debug("failed to close SSE connection", exc_info=True)
         except Exception:
             log.debug("failed to drop SSE socket", exc_info=True)
 
