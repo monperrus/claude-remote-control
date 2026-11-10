@@ -58,3 +58,21 @@ def test_decode_work_secret() -> None:
     bad = base64.urlsafe_b64encode(json.dumps({"version": 2}).encode()).decode()
     with pytest.raises(ValueError, match="version"):
         _api.decode_work_secret(bad)
+
+
+def test_events_lists_both_directions(server: FakeServer) -> None:
+    http, c = server.client(), Credentials(OAUTH, TRUSTED)
+    sid = server.add_session("cc", status_bucket="blocked")
+    assert _api.list_sessions(http, c)[0]["status_bucket"] == "blocked"
+    server.worker_send(sid, {"type": "assistant", "message": {"content": []}})
+    _api.send_user_message(http, c, sid, "hi")
+    _api.send_control_request(http, c, sid, {"subtype": "interrupt"})
+    asc = _api.list_events(http, c, sid)
+    assert [(e["source"], e["event_type"]) for e in asc] == [
+        ("worker", "assistant"), ("client", "user"), ("client", "control_request")]
+    assert asc[2]["payload"]["request"] == {"subtype": "interrupt"}
+    desc = _api.list_events(http, c, sid, limit=1, order="desc")
+    assert [e["sequence_num"] for e in desc] == ["3"]
+    with pytest.raises(_api.ApiError) as e:
+        _api.list_events(http, Credentials(OAUTH), sid)
+    assert e.value.status == 403

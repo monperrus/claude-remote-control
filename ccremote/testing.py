@@ -42,6 +42,8 @@ class Session:
     inbound: list[dict[str, Any]] = field(default_factory=list)
     heartbeats: int = 0
     stream_opens: list[int] = field(default_factory=list)
+    log: list[dict[str, Any]] = field(default_factory=list)  # GET …/events, both directions
+    extra: dict[str, Any] = field(default_factory=dict)  # merged into the listed session
 
 
 class FakeServer:
@@ -70,8 +72,31 @@ class FakeServer:
             s.inbound.append({"event_id": eid, "sequence_num": str(seq),
                               "event_type": event_type or payload["type"], "source": source,
                               "payload": payload, "created_at": "2026-10-01T00:00:00Z"})
+            self._log(s, payload, event_type or payload["type"], source)
             self.new_inbound.notify_all()
         return eid
+
+    @staticmethod
+    def _log(s: Session, payload: dict[str, Any], event_type: str, source: str) -> None:
+        s.log.append({"event_id": payload.get("uuid", str(uuid.uuid4())),
+                      "sequence_num": str(len(s.log) + 1), "event_type": event_type,
+                      "source": source, "payload": payload,
+                      "created_at": "2026-10-01T00:00:00Z"})
+
+    def add_session(self, title: str, **extra: Any) -> str:
+        """A session as some other worker (e.g. Claude Code) created it; *extra* fields
+        (external_metadata, status_bucket, …) show up in the session list."""
+        sid = "cse_" + uuid.uuid4().hex[:20]
+        self.sessions[sid] = Session(sid, title, extra=extra)
+        return sid
+
+    def worker_send(self, sid: str, payload: dict[str, Any]) -> None:
+        """A worker event (assistant message, result, …) as if posted to /worker/events."""
+        with self.lock:
+            s = self.sessions[sid]
+            payload.setdefault("uuid", str(uuid.uuid4()))
+            s.outbound.append({"payload": payload})
+            self._log(s, payload, payload["type"], "worker")
 
     def ephemeral(self, sid: str, event_type: str) -> None:
         """An `ephemeral_event` frame (heartbeat_probe / owner_present): no id, not durable."""
@@ -156,7 +181,8 @@ class FakeServer:
     def _shape(self, s: Session) -> dict[str, Any]:
         return {"id": s.id, "title": s.title, "status": s.status, "environment_kind": "bridge",
                 "connection_status": s.connection_status,
-                "worker_status": s.worker.get("worker_status", "WORKER_STATUS_UNSPECIFIED")}
+                "worker_status": s.worker.get("worker_status", "WORKER_STATUS_UNSPECIFIED"),
+                **s.extra}
 
     def _session(self, req: httpx.Request, sid: str, rest: list[str], auth: str,
                  body: dict[str, Any]) -> httpx.Response:
@@ -182,6 +208,15 @@ class FakeServer:
                 return _err(409, "conflict")
             s.status = "archived"
             return httpx.Response(200, json={"session": self._shape(s)})
+        if rest == ["events"] and req.method == "GET":
+            if req.headers.get("x-trusted-device-token") != TRUSTED:
+                return httpx.Response(403, json={"error": {"type": "permission_error",
+                                                           "resource": "untrusted_device"}})
+            q = parse_qs(urlparse(str(req.url)).query)
+            limit = int(q.get("limit", ["20"])[0])
+            desc = q.get("sort_order", ["asc"])[0] == "desc"
+            rows = list(reversed(s.log)) if desc else list(s.log)
+            return httpx.Response(200, json={"data": rows[:limit], "next_cursor": None})
         if rest == ["events"] and req.method == "POST":  # the phone's lane
             if req.headers.get("x-trusted-device-token") != TRUSTED:
                 return httpx.Response(403, json={"error": {"type": "permission_error",
@@ -229,6 +264,7 @@ class FakeServer:
                 dup = any(o["payload"]["uuid"] == ev["payload"]["uuid"] for o in s.outbound)
                 if not dup:
                     s.outbound.append(ev)
+                    self._log(s, ev["payload"], ev["payload"]["type"], "worker")
                 results.append({"event_id": ev["payload"]["uuid"], "duplicate": dup,
                                 "sequence_num": str(len(s.outbound))})
             return httpx.Response(200, json={"has_subscribers": True, "results": results})

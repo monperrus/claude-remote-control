@@ -152,6 +152,18 @@ def send_user_message(http: httpx.Client, creds: Credentials, session_id: str, t
     return d["results"][0]  # type: ignore[no-any-return]
 
 
+def send_control_request(http: httpx.Client, creds: Credentials, session_id: str,
+                         request: Json, base: str = BASE_URL) -> Json:
+    """POST …/events as the phone: a `control_request` (e.g. {"subtype": "interrupt"})
+    on the client lane. Same auth and errors as `send_user_message`."""
+    rid = str(uuid.uuid4())
+    payload = {"type": "control_request", "request_id": rid, "uuid": rid, "request": request}
+    d = _call(http, "POST", f"{base}/v1/code/sessions/{session_id}/events",
+              _oauth_headers(creds, trusted=True),
+              {"events": [{"event_type": "control_request", "payload": payload}]})
+    return d["results"][0]  # type: ignore[no-any-return]
+
+
 def update_session(http: httpx.Client, creds: Credentials, session_id: str, fields: Json,
                    base: str = BASE_URL) -> None:
     """PUT /v1/code/sessions/{id}, e.g. {"title": "..."}."""

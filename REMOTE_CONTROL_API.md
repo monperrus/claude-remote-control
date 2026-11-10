@@ -247,6 +247,10 @@ POST /v1/code/sessions/{cse_id}/events   (OAuth + X-Trusted-Device-Token)
   bare payload is refused (400 `message: Extra inputs are not permitted`).
 - No trusted-device token → 403 `elevated session requires a trusted device`.
 - Archived session → 409 `session_not_active`.
+- Control requests use the same lane: `event_type: "control_request"`, payload
+  `{type: "control_request", request_id, uuid, request: {subtype: "interrupt"}}`;
+  the worker gets it as a `client_event` with `source: "client"`
+  (✅ verified live 2026-11-10, `_api.send_control_request`).
 
 ## 5. Control messages (both directions)
 
