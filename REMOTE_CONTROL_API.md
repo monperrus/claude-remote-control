@@ -251,6 +251,12 @@ POST /v1/code/sessions/{cse_id}/events   (OAuth + X-Trusted-Device-Token)
   `{type: "control_request", request_id, uuid, request: {subtype: "interrupt"}}`;
   the worker gets it as a `client_event` with `source: "client"`
   (✅ verified live 2026-11-10, `_api.send_control_request`).
+- **Who typed it.** The server drops any `client_platform` in the payload and stamps
+  the `anthropic-client-platform` request header instead. Claude Code (2.1.322) treats a
+  user message as typed by a person only when that value is `ios`, `android`,
+  `web_claude_ai` or `desktop_app`. With no header or another value it wraps the text as
+  "Another Claude session sent a message" and treats it as a peer request, which cannot
+  approve a pending permission prompt (✅ verified live 2026-11-10).
 
 ## 5. Control messages (both directions)
 
@@ -282,9 +288,26 @@ Reply by posting to `/worker/events`:
 Worker → phone permission prompt: post a `control_request`
 `{subtype: "can_use_tool", tool_name, input, tool_use_id, …}` event **and**
 `PUT S/worker {worker_status: "requires_action", requires_action_details: …}`.
-The phone answers with a `control_response` whose `response` is
-`{behavior: "allow", updatedInput}` or `{behavior: "deny", message}`; then put
-the worker back to `running`.
+The phone answers with a `control_response` (client lane, §4.1):
+
+```json
+{ "type": "control_response", "uuid": "<uuid4>",
+  "response": { "subtype": "success", "request_id": "<the can_use_tool request_id>",
+    "response": { "behavior": "allow", "toolUseID": "<tool_use_id>", "tool_name": "Bash",
+                  "updatedInput": { "command": "ls -la" } } } }
+```
+
+(✅ seen from the Android app.) Deny is `{behavior: "deny", message, toolUseID, tool_name}`;
+Claude gets *message* as the reason.
+`AskUserQuestion` comes as a `can_use_tool` with `requires_user_interaction: true`;
+answer it with `allow` and `updatedInput` = the input plus
+`answers: {<question text>: <chosen label or free text>}`.
+(✅ allow, deny and AskUserQuestion verified live 2026-11-10 against Claude Code 2.1.322,
+with `anthropic-client-platform: web_claude_ai`; see ccremote-tui.)
+When the prompt is answered in the terminal instead, the worker posts its own
+`control_response` for that `request_id` and a `control_cancel_request`, so a client
+knows the prompt is gone. A worker you write yourself puts its status back to `running`
+after the answer.
 
 ## 6. Environment mode (phone starts sessions on your machine)
 

@@ -139,29 +139,56 @@ def list_events(http: httpx.Client, creds: Credentials, session_id: str, limit: 
     return d.get("data", [])  # type: ignore[no-any-return]
 
 
-def send_user_message(http: httpx.Client, creds: Credentials, session_id: str, text: str,
-                      base: str = BASE_URL) -> Json:
-    """POST …/events as the phone: the worker gets *text* as a `source: client` user
-    message. Needs the trusted-device token (403 without); 409 once archived.
-    Returns the result entry ({event_id, sequence_num, duplicate})."""
-    payload = {"type": "user", "uuid": str(uuid.uuid4()),
-               "message": {"role": "user", "content": text}}
-    d = _call(http, "POST", f"{base}/v1/code/sessions/{session_id}/events",
-              _oauth_headers(creds, trusted=True),
-              {"events": [{"event_type": "user", "payload": payload}]})
+HUMAN_PLATFORMS = ("ios", "android", "web_claude_ai", "desktop_app")
+
+
+def _post_client_event(http: httpx.Client, creds: Credentials, session_id: str,
+                       event_type: str, payload: Json, client_platform: str | None,
+                       base: str) -> Json:
+    hdrs = _oauth_headers(creds, trusted=True)
+    if client_platform:
+        hdrs["anthropic-client-platform"] = client_platform
+    d = _call(http, "POST", f"{base}/v1/code/sessions/{session_id}/events", hdrs,
+              {"events": [{"event_type": event_type, "payload": payload}]})
     return d["results"][0]  # type: ignore[no-any-return]
 
 
+def send_user_message(http: httpx.Client, creds: Credentials, session_id: str, text: str,
+                      base: str = BASE_URL, client_platform: str | None = None) -> Json:
+    """POST …/events as the phone: the worker gets *text* as a `source: client` user
+    message. Needs the trusted-device token (403 without); 409 once archived.
+    Returns the result entry ({event_id, sequence_num, duplicate}).
+
+    *client_platform* is sent as the `anthropic-client-platform` header; the server
+    stamps it on the payload. Claude Code treats the message as typed by a person only
+    when it is one of HUMAN_PLATFORMS; otherwise (and when absent) it is wrapped as a
+    message from another Claude session."""
+    payload = {"type": "user", "uuid": str(uuid.uuid4()),
+               "message": {"role": "user", "content": text}}
+    return _post_client_event(http, creds, session_id, "user", payload, client_platform, base)
+
+
 def send_control_request(http: httpx.Client, creds: Credentials, session_id: str,
-                         request: Json, base: str = BASE_URL) -> Json:
+                         request: Json, base: str = BASE_URL,
+                         client_platform: str | None = None) -> Json:
     """POST …/events as the phone: a `control_request` (e.g. {"subtype": "interrupt"})
     on the client lane. Same auth and errors as `send_user_message`."""
     rid = str(uuid.uuid4())
     payload = {"type": "control_request", "request_id": rid, "uuid": rid, "request": request}
-    d = _call(http, "POST", f"{base}/v1/code/sessions/{session_id}/events",
-              _oauth_headers(creds, trusted=True),
-              {"events": [{"event_type": "control_request", "payload": payload}]})
-    return d["results"][0]  # type: ignore[no-any-return]
+    return _post_client_event(http, creds, session_id, "control_request", payload,
+                              client_platform, base)
+
+
+def send_control_response(http: httpx.Client, creds: Credentials, session_id: str,
+                          request_id: str, response: Json, base: str = BASE_URL,
+                          client_platform: str | None = None) -> Json:
+    """POST …/events as the phone: answer a worker `control_request` (e.g. `can_use_tool`)
+    with `subtype: success` and *response*, e.g. {"behavior": "allow", "updatedInput": …}."""
+    payload = {"type": "control_response", "uuid": str(uuid.uuid4()),
+               "response": {"subtype": "success", "request_id": request_id,
+                            "response": response}}
+    return _post_client_event(http, creds, session_id, "control_response", payload,
+                              client_platform, base)
 
 
 def update_session(http: httpx.Client, creds: Credentials, session_id: str, fields: Json,

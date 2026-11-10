@@ -7,7 +7,8 @@
   ccremote send    ID TEXT [--json]
 
 Phone messages are answered by CMD (message on stdin, reply = stdout) or echoed.
-`send` posts TEXT as if typed on the phone (silent unless --json).
+`send` posts TEXT on the phone's lane (silent unless --json); Claude Code takes it as
+from another session unless --platform names a person's app (android, ios, …).
 """
 
 from __future__ import annotations
@@ -126,7 +127,7 @@ def cmd_archive(a: argparse.Namespace, http: httpx.Client) -> int:
 
 
 def cmd_send(a: argparse.Namespace, http: httpx.Client) -> int:
-    r = _api.send_user_message(http, from_file()(), a.id, a.text)
+    r = _api.send_user_message(http, from_file()(), a.id, a.text, client_platform=a.platform)
     if a.json:
         print(json.dumps({"event": "sent", "session_id": a.id, **r}))
     return 0
@@ -167,9 +168,12 @@ def parser() -> argparse.ArgumentParser:
     ar.add_argument("ids", nargs="+")
     common(ar)
 
-    se = sub.add_parser("send", help="post a message as if typed on the phone")
+    se = sub.add_parser("send", help="post a message on the phone's lane")
     se.add_argument("id", help="cse_… session")
     se.add_argument("text")
+    se.add_argument("--platform", choices=_api.HUMAN_PLATFORMS,
+                    help="anthropic-client-platform: Claude Code takes the text as typed "
+                         "by you in that app (default: none, a message from another session)")
     common(se)
     return p
 

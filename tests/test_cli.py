@@ -42,7 +42,7 @@ def test_send_reaches_the_worker(cli: FakeServer, capsys: pytest.CaptureFixture[
         sid = next(iter(cli.sessions))
         cli.wait_for(lambda: cli.sessions[sid].connection_status == "connected")
         assert _cli.main(["send", sid, "one two"]) == 0
-        assert _cli.main(["send", sid, "x", "--json"]) == 0
+        assert _cli.main(["send", sid, "x", "--json", "--platform", "android"]) == 0
 
     t = threading.Thread(target=phone)
     t.start()
@@ -54,6 +54,8 @@ def test_send_reaches_the_worker(cli: FakeServer, capsys: pytest.CaptureFixture[
     assert sent[0]["event_id"] and not sent[0]["duplicate"]
     s = next(iter(cli.sessions.values()))
     assert [e["source"] for e in s.inbound if e.get("event_type") == "user"] == ["client"] * 2
+    assert [e["payload"].get("client_platform") for e in s.inbound
+            if e.get("event_type") == "user"] == [None, "android"]
     texts = [e["payload"]["message"]["content"][0]["text"] for e in s.outbound
              if e["payload"]["type"] == "assistant"]
     assert texts == ["2", "1"]

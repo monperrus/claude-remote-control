@@ -76,3 +76,23 @@ def test_events_lists_both_directions(server: FakeServer) -> None:
     with pytest.raises(_api.ApiError) as e:
         _api.list_events(http, Credentials(OAUTH), sid)
     assert e.value.status == 403
+
+
+def test_control_response_answers_a_permission_request(server: FakeServer) -> None:
+    http, c = server.client(), Credentials(OAUTH, TRUSTED)
+    sid = server.add_session("cc")
+    _api.send_control_response(http, c, sid, "req-1", {"behavior": "allow", "updatedInput": {}})
+    (ev,) = _api.list_events(http, c, sid)
+    assert (ev["source"], ev["event_type"]) == ("client", "control_response")
+    assert ev["payload"]["response"] == {"subtype": "success", "request_id": "req-1",
+                                         "response": {"behavior": "allow", "updatedInput": {}}}
+
+
+def test_client_platform_comes_from_the_header_only(server: FakeServer) -> None:
+    http, c = server.client(), Credentials(OAUTH, TRUSTED)
+    sid = server.add_session("cc")
+    _api.send_user_message(http, c, sid, "plain")
+    _api.send_user_message(http, c, sid, "typed", client_platform="web_claude_ai")
+    plain, typed = _api.list_events(http, c, sid)
+    assert "client_platform" not in plain["payload"]
+    assert typed["payload"]["client_platform"] == "web_claude_ai"

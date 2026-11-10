@@ -224,8 +224,12 @@ class FakeServer:
             if s.status == "archived":
                 return _err(409, "session_not_active")
             results = []
+            platform = req.headers.get("anthropic-client-platform")
             for ev in body["events"]:
-                eid = self.phone_send(sid, dict(ev["payload"]), ev["event_type"])
+                payload = {k: v for k, v in ev["payload"].items() if k != "client_platform"}
+                if platform:  # the server stamps the header, never trusts the payload
+                    payload["client_platform"] = platform
+                eid = self.phone_send(sid, payload, ev["event_type"])
                 results.append({"event_id": eid, "sequence_num": str(len(s.inbound)),
                                 "duplicate": False})
             return httpx.Response(200, json={"attestation_feedback": None, "results": results})
