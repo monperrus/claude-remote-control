@@ -23,7 +23,7 @@ Both end in the same place: a **CCR v2 worker** talking to
 | Credential | Where from | Used for |
 |---|---|---|
 | OAuth access token | `~/.claude/.credentials.json` → `claudeAiOauth.accessToken` (claude.ai login, scope `user:sessions:claude_code`) | session create, `/bridge`, environment register, archive |
-| Trusted-device token | same file → `trustedDeviceToken`, when present | header `X-Trusted-Device-Token`; required on sessions with `security_tier: "elevated"` (archive, events, client lane). Sessions created on 2026-11-12 came back `security_tier: "standard"`, and archive, events and client lane all worked without it |
+| Trusted-device token | same file → `trustedDeviceToken`, when present | header `X-Trusted-Device-Token`; required on sessions with `security_tier: "elevated"` (archive, events, client lane). On 2026-11-12 a Pro account's sessions were `standard` (all of this worked without the token), a Team account's `elevated` (even `/bridge` → 403 `untrusted_device`). `claude auth login` stores no token; `/login` in the REPL enrolls the device (`POST /api/auth/trusted_devices`) and stores it |
 | `worker_jwt` / `session_ingress_token` (`sk-ant-si-…`) | `/bridge` response, or decoded work secret | every `/worker/*` call |
 | `environment_secret` | environment register response | `work/poll` |
 
@@ -245,8 +245,8 @@ POST /v1/code/sessions/{cse_id}/events   (OAuth [+ X-Trusted-Device-Token if ele
   `source: "client"`, exactly like a phone message.
 - `event_type` is required (400 `events[0]: event_type is required`), and the
   bare payload is refused (400 `message: Extra inputs are not permitted`).
-- No trusted-device token on an elevated session → 403 `elevated session requires a trusted
-  device`. A `standard` session needs none (✅ 2026-11-12).
+- No trusted-device token on an elevated session (Team plans) → 403 `elevated session requires a trusted
+  device`, also on `/bridge`. A `standard` session (Pro plan) needs none (✅ 2026-11-12).
 - Archived session → 409 `session_not_active`.
 - Control requests use the same lane: `event_type: "control_request"`, payload
   `{type: "control_request", request_id, uuid, request: {subtype: "interrupt"}}`;
