@@ -133,7 +133,7 @@ def list_sessions(http: httpx.Client, creds: Credentials, limit: int = 100,
 
 def list_events(http: httpx.Client, creds: Credentials, session_id: str, limit: int = 100,
                 order: str = "asc", base: str = BASE_URL) -> list[Json]:
-    """GET …/events: the transcript, both directions (needs the trusted-device token)."""
+    """GET …/events: the transcript, both directions (elevated sessions need the trusted-device token)."""
     d = _call(http, "GET", f"{base}/v1/code/sessions/{session_id}/events",
               _oauth_headers(creds, trusted=True), params={"limit": limit, "sort_order": order})
     return d.get("data", [])  # type: ignore[no-any-return]
@@ -156,7 +156,7 @@ def _post_client_event(http: httpx.Client, creds: Credentials, session_id: str,
 def send_user_message(http: httpx.Client, creds: Credentials, session_id: str, text: str,
                       base: str = BASE_URL, client_platform: str | None = None) -> Json:
     """POST …/events as the phone: the worker gets *text* as a `source: client` user
-    message. Needs the trusted-device token (403 without); 409 once archived.
+    message. Elevated sessions need the trusted-device token (403 without); 409 once archived.
     Returns the result entry ({event_id, sequence_num, duplicate}).
 
     *client_platform* is sent as the `anthropic-client-platform` header; the server
@@ -199,7 +199,7 @@ def update_session(http: httpx.Client, creds: Credentials, session_id: str, fiel
 
 def archive_session(http: httpx.Client, creds: Credentials, session_id: str,
                     base: str = BASE_URL) -> None:
-    """POST …/archive; needs the trusted-device token. 409 = already archived."""
+    """POST …/archive; elevated sessions need the trusted-device token. 409 = already archived."""
     _call(http, "POST", f"{base}/v1/code/sessions/{session_id}/archive",
           _oauth_headers(creds, trusted=True), {}, ok=(200, 204, 409))
 

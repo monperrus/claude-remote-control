@@ -23,7 +23,7 @@ Both end in the same place: a **CCR v2 worker** talking to
 | Credential | Where from | Used for |
 |---|---|---|
 | OAuth access token | `~/.claude/.credentials.json` → `claudeAiOauth.accessToken` (claude.ai login, scope `user:sessions:claude_code`) | session create, `/bridge`, environment register, archive |
-| Trusted-device token | same file → `trustedDeviceToken` | header `X-Trusted-Device-Token`; **required** to archive (sessions are created `security_tier: "elevated"`) |
+| Trusted-device token | same file → `trustedDeviceToken`, when present | header `X-Trusted-Device-Token`; required on sessions with `security_tier: "elevated"` (archive, events, client lane). Sessions created on 2026-11-12 came back `security_tier: "standard"`, and archive, events and client lane all worked without it |
 | `worker_jwt` / `session_ingress_token` (`sk-ant-si-…`) | `/bridge` response, or decoded work secret | every `/worker/*` call |
 | `environment_secret` | environment register response | `work/poll` |
 
@@ -112,12 +112,12 @@ Other `PUT S/worker` fields: `external_metadata` (merged), `internal_metadata`,
 
 ```
 PUT  /v1/code/sessions/{cse_id}           { "title": "new title" }   (OAuth)
-POST /v1/code/sessions/{cse_id}/archive   {}   (OAuth + X-Trusted-Device-Token; 409 = already archived)
+POST /v1/code/sessions/{cse_id}/archive   {}   (OAuth [+ X-Trusted-Device-Token if elevated]; 409 = already archived)
 POST /v1/code/sessions/{cse_id}/unarchive {}   (reattach to an old session)
 GET  /v1/code/sessions/{cse_id}           → { "response_shape": {…session…} }
 GET  /v1/code/sessions?limit=100[&cursor=]  → { "data": [session…], "next_cursor": … }
 GET  /v1/code/sessions/{cse_id}/events?limit=20&sort_order=asc|desc[&cursor=]
-     (OAuth + X-Trusted-Device-Token, else 403) → { "data": [ {event_type, payload, …} ] }
+     (OAuth [+ X-Trusted-Device-Token if elevated, else 403]) → { "data": [ {event_type, payload, …} ] }
 ```
 
 The events endpoint returns the whole transcript: both directions, including the
@@ -233,7 +233,7 @@ do the same, which makes scripted end-to-end tests possible without a phone.
 ✅ verified live 2026-10-01.
 
 ```
-POST /v1/code/sessions/{cse_id}/events   (OAuth + X-Trusted-Device-Token)
+POST /v1/code/sessions/{cse_id}/events   (OAuth [+ X-Trusted-Device-Token if elevated])
 { "events": [ { "event_type": "user",
                 "payload": { "type": "user", "uuid": "<uuid4>",
                              "message": { "role": "user", "content": "hello" } } } ] }
@@ -245,7 +245,8 @@ POST /v1/code/sessions/{cse_id}/events   (OAuth + X-Trusted-Device-Token)
   `source: "client"`, exactly like a phone message.
 - `event_type` is required (400 `events[0]: event_type is required`), and the
   bare payload is refused (400 `message: Extra inputs are not permitted`).
-- No trusted-device token → 403 `elevated session requires a trusted device`.
+- No trusted-device token on an elevated session → 403 `elevated session requires a trusted
+  device`. A `standard` session needs none (✅ 2026-11-12).
 - Archived session → 409 `session_not_active`.
 - Control requests use the same lane: `event_type: "control_request"`, payload
   `{type: "control_request", request_id, uuid, request: {subtype: "interrupt"}}`;
