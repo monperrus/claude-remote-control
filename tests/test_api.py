@@ -73,6 +73,12 @@ def test_events_lists_both_directions(server: FakeServer) -> None:
     assert asc[2]["payload"]["request"] == {"subtype": "interrupt"}
     desc = _api.list_events(http, c, sid, limit=1, order="desc")
     assert [e["sequence_num"] for e in desc] == ["3"]
+    page, cur = _api.events_page(http, c, sid, limit=2, order="desc")
+    assert ([e["sequence_num"] for e in page], cur) == (["3", "2"], "2")
+    page, cur = _api.events_page(http, c, sid, limit=2, order="desc", cursor=cur)
+    assert ([e["sequence_num"] for e in page], cur) == (["1"], None)
+    page, cur = _api.events_page(http, c, sid, limit=1, cursor="1")
+    assert ([e["sequence_num"] for e in page], cur) == (["2"], "2")
     with pytest.raises(_api.ApiError) as e:
         _api.list_events(http, Credentials(OAUTH), sid)
     assert e.value.status == 403

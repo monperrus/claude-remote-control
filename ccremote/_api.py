@@ -134,9 +134,20 @@ def list_sessions(http: httpx.Client, creds: Credentials, limit: int = 100,
 def list_events(http: httpx.Client, creds: Credentials, session_id: str, limit: int = 100,
                 order: str = "asc", base: str = BASE_URL) -> list[Json]:
     """GET …/events: the transcript, both directions (elevated sessions need the trusted-device token)."""
+    return events_page(http, creds, session_id, limit, order, base=base)[0]
+
+
+def events_page(http: httpx.Client, creds: Credentials, session_id: str, limit: int = 100,
+                order: str = "asc", cursor: str | None = None,
+                base: str = BASE_URL) -> tuple[list[Json], str | None]:
+    """One page of GET …/events and the cursor of the next one (None after the last):
+    pass it back to read on, in the same *order*."""
+    params: Json = {"limit": limit, "sort_order": order}
+    if cursor:
+        params["cursor"] = cursor
     d = _call(http, "GET", f"{base}/v1/code/sessions/{session_id}/events",
-              _oauth_headers(creds, trusted=True), params={"limit": limit, "sort_order": order})
-    return d.get("data", [])  # type: ignore[no-any-return]
+              _oauth_headers(creds, trusted=True), params=params)
+    return d.get("data", []), d.get("next_cursor") or None
 
 
 HUMAN_PLATFORMS = ("ios", "android", "web_claude_ai", "desktop_app")

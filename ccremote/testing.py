@@ -216,7 +216,12 @@ class FakeServer:
             limit = int(q.get("limit", ["20"])[0])
             desc = q.get("sort_order", ["asc"])[0] == "desc"
             rows = list(reversed(s.log)) if desc else list(s.log)
-            return httpx.Response(200, json={"data": rows[:limit], "next_cursor": None})
+            if "cursor" in q:  # the server's cursor is the last sequence_num served
+                at = int(q["cursor"][0])
+                rows = [r for r in rows if (int(r["sequence_num"]) < at if desc
+                                            else int(r["sequence_num"]) > at)]
+            nxt = rows[limit - 1]["sequence_num"] if len(rows) > limit else None
+            return httpx.Response(200, json={"data": rows[:limit], "next_cursor": nxt})
         if rest == ["events"] and req.method == "POST":  # the phone's lane
             if req.headers.get("x-trusted-device-token") != TRUSTED:
                 return httpx.Response(403, json={"error": {"type": "permission_error",
