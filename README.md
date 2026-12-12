@@ -26,7 +26,8 @@ ccremote serve                          # session on the phone, echoes messages 
 ccremote serve --exec 'wc -w'           # message on stdin, stdout is the reply
 ccremote serve --session cse_… --keep   # reattach to an existing session, don't archive on exit
 ccremote env --exec ./bot.sh            # register this machine; start sessions on it from the app
-ccremote list [--all] [--json]
+ccremote list [--all] [--json]          # one line per session: … title  (repo machine)
+ccremote list --dups                    # only sessions sharing a repo and machine (silent if none)
 ccremote archive cse_…
 ccremote send cse_… 'hello'           # post on the phone's lane (silent; --json)
 ccremote send cse_… 'hi' --platform android   # … taken as typed by you, not by a peer session

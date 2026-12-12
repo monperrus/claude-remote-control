@@ -2,7 +2,7 @@
 
   ccremote serve   [--title T] [--session ID] [--exec CMD] [--duration S] [--keep]
   ccremote env     [--machine-name N] [--dir D] [--exec CMD] [--duration S] [--keep]
-  ccremote list    [--all] [--json]
+  ccremote list    [--all] [--dups] [--json]
   ccremote archive ID...
   ccremote send    ID TEXT [--json]
 
@@ -104,15 +104,45 @@ def cmd_env(a: argparse.Namespace, http: httpx.Client) -> int:
     return 0
 
 
+def repo_of(row: dict[str, Any]) -> str:
+    """`owner/name` of the session's git repo (REMOTE_CONTROL_API.md §2.4), "" outside one."""
+    for o in (row.get("config") or {}).get("outcomes") or []:
+        if isinstance(o, dict) and (o.get("git_info") or {}).get("repo"):
+            return str(o["git_info"]["repo"])
+    return ""
+
+
+def machine_of(row: dict[str, Any]) -> str:
+    """The `machine-id:` tag's value, "" on sessions that predate it."""
+    return next((t.removeprefix("machine-id:") for t in row.get("tags") or []
+                 if isinstance(t, str) and t.startswith("machine-id:")), "")
+
+
+def duplicates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sessions sharing a repo and a machine with another one: two agents on one project,
+    whatever their titles say. Rows with an unknown repo or machine are never duplicates."""
+    key = [(repo_of(r), machine_of(r)) for r in rows]
+    seen: dict[tuple[str, str], int] = {}
+    for k in key:
+        seen[k] = seen.get(k, 0) + 1
+    out = [(k, r) for k, r in zip(key, rows, strict=True) if all(k) and seen[k] > 1]
+    return [r for _, r in sorted(out, key=lambda kr: kr[0])]
+
+
 def cmd_list(a: argparse.Namespace, http: httpx.Client) -> int:
     rows = [r for r in list_sessions(http, from_file())
             if a.all or r.get("environment_kind") == "bridge"]
+    if a.dups:
+        rows = duplicates(rows)
     if a.json:
-        print(json.dumps(rows, indent=1))
+        if rows or not a.dups:
+            print(json.dumps(rows, indent=1))
         return 0
     for r in rows:
         dot = "🟢" if r.get("connection_status") == "connected" else "⚪"
-        print(f"{dot} {r['id']}  {r.get('worker_status', ''):<12} {r.get('title', '')}")
+        where = " ".join(x for x in (repo_of(r), machine_of(r)[:8]) if x)
+        print(f"{dot} {r['id']}  {r.get('worker_status', ''):<12} {r.get('title', '')}"
+              + (f"  ({where})" if where else ""))
     return 0
 
 
@@ -161,6 +191,8 @@ def parser() -> argparse.ArgumentParser:
 
     li = sub.add_parser("list", help="list Remote Control sessions")
     li.add_argument("--all", action="store_true", help="include cloud sessions")
+    li.add_argument("--dups", action="store_true",
+                    help="only sessions sharing a repo and machine with another (silent if none)")
     common(li)
 
     ar = sub.add_parser("archive", help="archive sessions")
