@@ -123,6 +123,16 @@ GET  /v1/code/sessions/{cse_id}/events?limit=20&sort_order=asc|desc[&cursor=]
 The events endpoint returns the whole transcript: both directions, including the
 control requests and responses.
 
+The list returns archived sessions too: filter on `status != "archived"` for what the
+phone shows. `connection_status` is not a liveness signal on an archived session. It
+keeps the last value its worker set, and a worker that died without the clean-shutdown
+`PUT S/worker {connection_status: "disconnected"}` leaves `"connected"` behind. Observed
+on one account (2026-12-12): 324 of 419 archived sessions read `"connected"`.
+Each row names its project and machine, which tells sessions on the same work apart
+when titles differ. The repo is `config.outcomes[].git_info.repo` (`owner/name`), absent
+outside a git repo. The machine is a `machine-id:<uuid>` entry in `tags`, absent on
+older sessions.
+
 ## 3. Push messages (worker → phone)
 
 ```
