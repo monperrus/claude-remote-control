@@ -159,7 +159,11 @@ class FakeServer:
             if auth != OAUTH:
                 return _err(401, "authentication_error")
             rows = [self._shape(s) for s in self.sessions.values()]
-            return httpx.Response(200, json={"data": rows, "next_cursor": None})
+            q = parse_qs(urlparse(str(req.url)).query)
+            limit = int(q.get("limit", ["20"])[0])
+            at = int(q["cursor"][0]) if "cursor" in q else 0  # opaque to clients; an offset here
+            nxt = str(at + limit) if at + limit < len(rows) else None
+            return httpx.Response(200, json={"data": rows[at:at + limit], "next_cursor": nxt})
         if parts[:3] == ["v1", "code", "sessions"] and len(parts) >= 4:
             sid = parts[3]
             if sid not in self.sessions:

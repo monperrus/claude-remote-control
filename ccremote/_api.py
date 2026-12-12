@@ -115,11 +115,14 @@ def get_session(http: httpx.Client, creds: Credentials, session_id: str,
 
 
 def list_sessions(http: httpx.Client, creds: Credentials, limit: int = 100,
-                  max_pages: int = 10, base: str = BASE_URL) -> list[Json]:
-    """GET /v1/code/sessions?limit=&cursor= → {data: [...], next_cursor}."""
+                  max_pages: int | None = None, base: str = BASE_URL) -> list[Json]:
+    """GET /v1/code/sessions?limit=&cursor= → {data: [...], next_cursor}, every page
+    (archived sessions included). `max_pages` stops early: the list is then cut short."""
     out: list[Json] = []
     cursor: str | None = None
-    for _ in range(max_pages):
+    pages = 0
+    while max_pages is None or pages < max_pages:
+        pages += 1
         params: Json = {"limit": limit}
         if cursor:
             params["cursor"] = cursor

@@ -51,6 +51,16 @@ def test_list_sessions(server: FakeServer) -> None:
     assert [r["id"] for r in _api.list_sessions(http, c)] == [sid]
 
 
+def test_list_sessions_follows_every_page(server: FakeServer) -> None:
+    """Known positive: past the 1000 rows a fixed 10-page cap returned, silently."""
+    http, c = server.client(), Credentials(OAUTH, TRUSTED)
+    for i in range(1001):
+        server.add_session(f"s{i}")
+    assert len(_api.list_sessions(http, c)) == 1001
+    assert len(_api.list_sessions(http, c, limit=1000)) == 1001  # boundary: one row on page 2
+    assert len(_api.list_sessions(http, c, max_pages=2)) == 200  # an explicit cap still cuts
+
+
 def test_decode_work_secret() -> None:
     raw = {"version": 1, "session_ingress_token": "tok", "api_base_url": "https://x"}
     enc = base64.urlsafe_b64encode(json.dumps(raw).encode()).decode().rstrip("=")
