@@ -1,4 +1,4 @@
-"""Env-less Remote Control session (REMOTE_CONTROL_API.md §2): create, attach, archive."""
+"""Env-less Remote Control session (REMOTE_CONTROL_API.md §2): create, attach, list, archive."""
 
 from __future__ import annotations
 
@@ -8,8 +8,16 @@ from typing import Any
 import httpx
 
 from . import _api
-from ._auth import CredentialsSource
+from ._auth import Credentials, CredentialsSource
 from ._worker import Token, Worker
+
+
+def list_sessions(http: httpx.Client, creds: Credentials | CredentialsSource,
+                  archived: bool = False, base: str = _api.BASE_URL) -> list[dict[str, Any]]:
+    """Every session of the account, as the phone lists them: archived ones only with
+    `archived=True`. `creds` is a Credentials or a source of them (`from_file()`)."""
+    rows = _api.list_sessions(http, creds if isinstance(creds, Credentials) else creds(), base=base)
+    return rows if archived else [r for r in rows if r.get("status") != "archived"]
 
 
 def web_url(session_id: str) -> str:

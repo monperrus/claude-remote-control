@@ -27,7 +27,7 @@ import httpx
 from . import _api
 from ._auth import from_file
 from ._environment import Environment
-from ._session import attach, open_session, web_url
+from ._session import attach, list_sessions, open_session, web_url
 from ._worker import Handler, SessionEnded
 
 
@@ -105,9 +105,8 @@ def cmd_env(a: argparse.Namespace, http: httpx.Client) -> int:
 
 
 def cmd_list(a: argparse.Namespace, http: httpx.Client) -> int:
-    rows = _api.list_sessions(http, from_file()())
-    rows = [r for r in rows if r.get("status") != "archived"
-            and (a.all or r.get("environment_kind") == "bridge")]
+    rows = [r for r in list_sessions(http, from_file())
+            if a.all or r.get("environment_kind") == "bridge"]
     if a.json:
         print(json.dumps(rows, indent=1))
         return 0

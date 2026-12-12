@@ -62,6 +62,9 @@ branch = w.ask("which branch?")                       # next phone message is th
 `Worker(model=…, tools=[…])` sets what `system/init` and assistant messages
 report. Downstream tests can run against `ccremote.testing.FakeServer`.
 
+`ccremote.list_sessions(http, creds)` lists the account's sessions as the phone does
+(`archived=True` adds archived ones); `creds` is `from_file()` or a `Credentials`.
+
 Module map: `_api` endpoints (§2–§6) · `_sse` stream framing (§4) · `_messages`
 SDK payloads (§3, §5) · `_worker` heartbeat/SSE/acks/control loop · `_session`
 env-less mode · `_environment` environment mode · `_cli`.

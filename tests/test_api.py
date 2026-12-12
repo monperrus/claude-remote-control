@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+import ccremote
 from ccremote import Credentials, _api
 from ccremote.testing import OAUTH, TRUSTED, FakeServer
 
@@ -59,6 +60,15 @@ def test_list_sessions_follows_every_page(server: FakeServer) -> None:
     assert len(_api.list_sessions(http, c)) == 1001
     assert len(_api.list_sessions(http, c, limit=1000)) == 1001  # boundary: one row on page 2
     assert len(_api.list_sessions(http, c, max_pages=2)) == 200  # an explicit cap still cuts
+
+
+def test_public_list_sessions_takes_credentials_or_a_source(server: FakeServer) -> None:
+    http, c = server.client(), Credentials(OAUTH, TRUSTED)
+    live, gone = server.add_session("live"), server.add_session("gone")
+    server.sessions[gone].status = "archived"
+    assert [r["id"] for r in ccremote.list_sessions(http, c)] == [live]
+    assert [r["id"] for r in ccremote.list_sessions(http, lambda: c)] == [live]
+    assert {r["id"] for r in ccremote.list_sessions(http, c, archived=True)} == {live, gone}
 
 
 def test_decode_work_secret() -> None:
